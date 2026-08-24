@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core"
+                xmlns:xr="http://v8.1c.ru/8.3/xcf/readable"
+                xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Document uuid="11111111-0000-0000-0000-000000000001">
+    <Properties>
+      <Name>ПоступлениеТоваров</Name>
+      <Synonym>
+        <v8:item><v8:lang>ru</v8:lang><v8:content>Поступление товаров</v8:content></v8:item>
+        <v8:item><v8:lang>en</v8:lang><v8:content>Goods receipt</v8:content></v8:item>
+      </Synonym>
+      <RegisterRecords>
+        <xr:Item xsi:type="xr:MDObjectRef">AccumulationRegister.ТоварыНаСкладах</xr:Item>
+        <xr:Item xsi:type="xr:MDObjectRef">AccumulationRegister.ВзаиморасчётыСКонтрагентами</xr:Item>
+        <xr:Item xsi:type="xr:MDObjectRef">InformationRegister.ЦеныНоменклатуры</xr:Item>
+      </RegisterRecords>
+    </Properties>
+    <ChildObjects>
+      <Attribute uuid="11111111-0000-0000-0000-000000000002">
+        <Properties>
+          <Name>Контрагент</Name>
+          <Type><v8:Type>cfg:CatalogRef.Контрагенты</v8:Type></Type>
+        </Properties>
+      </Attribute>
+    </ChildObjects>
+  </Document>
+</MetaDataObject>

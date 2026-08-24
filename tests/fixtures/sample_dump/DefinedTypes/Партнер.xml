@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:v8="http://v8.1c.ru/8.1/data/core">
+  <DefinedType uuid="55555555-0000-0000-0000-000000000001">
+    <Properties>
+      <Name>Партнер</Name>
+      <Type><v8:Type>cfg:CatalogRef.Контрагенты</v8:Type></Type>
+    </Properties>
+  </DefinedType>
+</MetaDataObject>

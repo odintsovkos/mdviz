@@ -1,0 +1,116 @@
+{
+  "nodes": [
+    {
+      "id": "N1",
+      "kind": "Document",
+      "name": "ЗаказКлиента",
+      "title": "Заказ клиента",
+      "file": "Documents/ЗаказКлиента.xml",
+      "comment": "",
+      "sub": ""
+    },
+    {
+      "id": "N2",
+      "kind": "Document",
+      "name": "ПоступлениеТоваров",
+      "title": "Поступление товаров",
+      "file": "Documents/ПоступлениеТоваров.xml",
+      "comment": "",
+      "sub": ""
+    },
+    {
+      "id": "N3",
+      "kind": "Document",
+      "name": "РеализацияТоваров",
+      "title": "Реализация товаров \"розница\"",
+      "file": "Documents/РеализацияТоваров.xml",
+      "comment": "",
+      "sub": ""
+    },
+    {
+      "id": "N4",
+      "kind": "Document",
+      "name": "УстановкаЦен",
+      "title": "",
+      "file": "Documents/УстановкаЦен.xml",
+      "comment": "",
+      "sub": ""
+    },
+    {
+      "id": "N5",
+      "kind": "AccumulationRegister",
+      "name": "ВзаиморасчётыСКонтрагентами",
+      "title": "",
+      "file": "AccumulationRegisters/ВзаиморасчётыСКонтрагентами.xml",
+      "comment": "",
+      "sub": ""
+    },
+    {
+      "id": "N6",
+      "kind": "AccumulationRegister",
+      "name": "ТоварыНаСкладах",
+      "title": "Товары на складах",
+      "file": "AccumulationRegisters/ТоварыНаСкладах.xml",
+      "comment": "",
+      "sub": ""
+    },
+    {
+      "id": "N7",
+      "kind": "InformationRegister",
+      "name": "ЦеныНоменклатуры",
+      "title": "Цены номенклатуры",
+      "file": "InformationRegisters/ЦеныНоменклатуры.xml",
+      "comment": "",
+      "sub": ""
+    },
+    {
+      "id": "N8",
+      "kind": "?",
+      "name": "НетВВыгрузке",
+      "title": "AccumulationRegister.НетВВыгрузке",
+      "file": "",
+      "comment": "",
+      "sub": ""
+    }
+  ],
+  "edges": [
+    {
+      "src": "N2",
+      "dst": "N6",
+      "kind": "movement"
+    },
+    {
+      "src": "N2",
+      "dst": "N5",
+      "kind": "movement"
+    },
+    {
+      "src": "N2",
+      "dst": "N7",
+      "kind": "movement"
+    },
+    {
+      "src": "N3",
+      "dst": "N6",
+      "kind": "movement"
+    },
+    {
+      "src": "N3",
+      "dst": "N8",
+      "kind": "movement"
+    }
+  ],
+  "meta": {
+    "root": "tests\\fixtures\\sample_dump",
+    "parsed_at": "2026-08-24T19:53:43+00:00",
+    "configuration": "ДемоКонфигурация",
+    "kinds": [
+      "Documents",
+      "AccumulationRegisters",
+      "InformationRegisters",
+      "AccountingRegisters",
+      "CalculationRegisters"
+    ],
+    "skipped_edges": 3
+  }
+}

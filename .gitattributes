@@ -1,0 +1,11 @@
+# Единые окончания строк в репозитории, независимо от ОС автора.
+* text=auto eol=lf
+
+# Батник должен остаться CRLF, иначе cmd.exe спотыкается на строках.
+*.bat text eol=crlf
+
+# Бинарное и генерируемое — не считать текстом и не показывать в диффах.
+*.png binary
+*.epf binary
+*.erf binary
+docs/*.html linguist-generated=true

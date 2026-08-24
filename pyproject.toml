@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mdviz"
+version = "0.1.0"
+description = "Визуализатор конфигурации 1С по XML-выгрузке: граф метаданных в Mermaid/DOT/JSON"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+keywords = ["1c", "metadata", "mermaid", "graphviz", "visualization"]
+# Только стандартная библиотека (ТЗ §7). lxml — опционально, если упрёмся в скорость.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+fast = ["lxml>=5.0"]
+
+[project.scripts]
+mdviz = "mdviz.cli:main"
+mdviz-serve = "mdviz.serve:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"

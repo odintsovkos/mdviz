@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable">
+  <Configuration uuid="00000000-0000-0000-0000-000000000001">
+    <Properties>
+      <Name>ДемоКонфигурация</Name>
+      <Synonym>
+        <v8:item xmlns:v8="http://v8.1c.ru/8.1/data/core">
+          <v8:lang>ru</v8:lang>
+          <v8:content>Демо конфигурация</v8:content>
+        </v8:item>
+      </Synonym>
+    </Properties>
+    <ChildObjects>
+      <Document>ПоступлениеТоваров</Document>
+      <Document>РеализацияТоваров</Document>
+    </ChildObjects>
+  </Configuration>
+</MetaDataObject>
