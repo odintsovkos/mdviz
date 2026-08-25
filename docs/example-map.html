@@ -16,6 +16,11 @@
 }
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
+/* Полоса прокрутки резервируется сразу. Панели меряются, пока доска пуста и
+   полосы ещё нет; появившись, она сузила бы колонку на свою ширину, и все
+   замеры высот (а с ними и балансировка колонок) оказались бы от другой
+   ширины. Карта в любом случае длиннее экрана, полоса всё равно будет. */
+html{overflow-y:scroll}
 body{
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,"Helvetica Neue",Arial,sans-serif;
   background:var(--bg); color:var(--ink); font-size:13px; line-height:1.45;
@@ -82,6 +87,32 @@ body.squeezed footer{padding-right:calc(var(--panel-w) + 16px)}
   background:var(--panel);border:1px solid var(--line);border-radius:var(--r);
   box-shadow:var(--shadow);overflow:hidden;position:relative;z-index:2
 }
+/* Отрисовка того, что не на экране, откладывается: страница высотой в 33000px
+   с тремя тысячами плашек иначе целиком проходит стиль, раскладку и отрисовку
+   при открытии и заново при каждой прокрутке. Высота пропущенной панели
+   берётся из contain-intrinsic-height — его проставляет hintHeights() по
+   фактическому замеру, поэтому длина страницы и полоса прокрутки честные.
+   Класс cv навешивается после замеров: до них пропуск исказил бы offsetHeight.
+   Значение 600px здесь — страховка: если браузер знает content-visibility, но
+   не понимает ключевое слово auto в contain-intrinsic-height, точное значение
+   из style будет отброшено как невалидное и подхватится это.
+
+   Свёрнутую панель пропускать нечего — от неё остался один заголовок, зато
+   исключение избавляет от устаревших подсказок высоты после «Свернуть все». */
+.cols.cv .pan:not(.collapsed){content-visibility:auto;contain-intrinsic-height:600px}
+/* Линии связей строятся по фактическим координатам плашек
+   (getBoundingClientRect). Внутри пропущенного поддерева координат нет —
+   раскладка там не считалась, и линии уехали бы в левый верхний угол.
+   Поэтому панель, где есть хоть одна подсвеченная плашка, отрисовывается
+   принудительно. Это надёжно по построению: focusOn() расставляет классы
+   is-focus/is-uses/is-usedby ровно на те плашки, к которым потом ведутся
+   линии, и делает это ДО вызова drawLines. Стиль пересчитывается перед
+   принудительной раскладкой, которую вызывает первое же getBoundingClientRect,
+   так что к моменту замера панель уже разложена. Свёрнутая панель-цель
+   попадает под то же правило: класс на скрытой плашке всё равно стоит, и
+   заголовок, к которому ведётся линия, оказывается размеченным.
+   Специфичность правила выше, чем у правила с auto, — порядок не важен. */
+.cols.cv .pan:has(.node.is-focus,.node.is-uses,.node.is-usedby){content-visibility:visible}
 .pan>h2{
   margin:0;padding:9px 12px;font-size:12.5px;font-weight:640;cursor:pointer;user-select:none;
   display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);background:#fbfcfd
@@ -110,13 +141,33 @@ body.focus .pan.collapsed:has(.fcnt){box-shadow:var(--shadow),0 0 0 2px rgba(47,
 .node{
   border:1px solid var(--line2);background:#fff;border-radius:7px;padding:3px 8px 3px 6px;cursor:pointer;
   font-size:11.5px;color:var(--ink);display:inline-flex;align-items:center;gap:5px;max-width:100%;
-  transition:opacity .12s,border-color .12s,background .12s,box-shadow .12s
+  /* opacity намеренно НЕ анимируется. Гашение включается правилом
+     `body.focus .node`, то есть меняет прозрачность разом у всех 3276
+     плашек: с transition это три тысячи одновременных переходов, которые
+     браузер интерполирует и перерисовывает каждый кадр на протяжении
+     .12s — и так на каждое наведение. Остальные три свойства меняются
+     только у нескольких подсвеченных плашек, их анимировать дёшево. */
+  transition:border-color .12s,background .12s,box-shadow .12s
 }
 .node .tag{font-size:8.5px;font-weight:700;color:#fff;border-radius:3px;padding:1px 3px;flex:none}
 .node .lbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .node .deg{color:var(--ink3);font-size:9.5px;font-variant-numeric:tabular-nums}
 .node:hover{border-color:var(--ink3)}
 .node.hub{box-shadow:inset 0 0 0 1px rgba(47,109,246,.25)}
+
+/* Панель — самостоятельный остров отрисовки. Страница высотой ~33000px,
+   и без изоляции гашение или фильтрация внутри одной панели заставляют
+   браузер перепроверять раскладку и перекрашивать всё полотно. С
+   containment панели вне экрана не перекрашиваются вовсе, а перерасчёт
+   внутренней раскладки не выходит за границы панели.
+   Свойства безопасны: у .pan уже есть overflow:hidden (то же отсечение)
+   и position:relative + z-index (тот же контекст наложения), геометрия
+   и getBoundingClientRect не меняются — линии связей рисуются как прежде.
+   Отдельным правилом, а не внутри .pan{...}: там своя зона правок.
+   content-visibility:auto здесь НЕ годится — она отключает раскладку
+   невидимых панелей, и якоря линий (getBoundingClientRect, offsetHeight)
+   поехали бы. */
+.pan{contain:layout paint}
 
 body.focus .node{opacity:.16}
 body.focus .pan>h2{opacity:.5}
@@ -242,26 +293,48 @@ kbd{background:#eef0f4;border:1px solid var(--line2);border-bottom-width:2px;bor
 
 <div id="detail"><button class="close" id="dclose">✕</button></div>
 
-<script type="application/json" id="data">{"nodes":[[0,1,"Контрагенты","Контрагенты",""],[0,1,"Склады","",""],[1,1,"ЗаказКлиента","Заказ клиента",""],[1,0,"ПоступлениеТоваров","Поступление товаров",""],[1,0,"РеализацияТоваров","Реализация товаров \"розница\"",""],[1,0,"УстановкаЦен","",""],[2,0,"ВзаиморасчётыСКонтрагентами","",""],[2,0,"ТоварыНаСкладах","Товары на складах",""],[3,0,"ЦеныНоменклатуры","Цены номенклатуры",""],[4,0,"НетВВыгрузке","AccumulationRegister.НетВВыгрузке",""]],"edges":[[2,0,0],[2,1,0],[3,7,1],[3,6,1],[3,8,1],[3,0,0],[4,7,1],[4,9,1]],"types":[["Catalog","Спр","Справочник","#6b7cff"],["Document","Док","Документ","#d64545"],["AccumulationRegister","РН","Регистр накопления","#16a34a"],["InformationRegister","РС","Регистр сведений","#0ea5e9"],["?","?","Не найден в выгрузке","#a33"]],"subs":[["","Вне подсистем"],["Продажи","Продажи"]],"typeOrder":["Catalog","Document","DocumentJournal","AccumulationRegister","InformationRegister","AccountingRegister","CalculationRegister","ChartOfCharacteristicTypes","ChartOfAccounts","ChartOfCalculationTypes","BusinessProcess","Task","DataProcessor","Report","ExchangePlan","Enum","?"],"cfg":"ДемоКонфигурация","root":"tests\\fixtures\\sample_dump","at":"2026-08-25T06:31:11+00:00"}</script>
+<script type="application/json" id="data">{"nodes":[[0,1,"Контрагенты"],[0,1,"Склады"],[1,1,"ЗаказКлиента","Заказ клиента"],[1,0,"ПоступлениеТоваров","Поступление товаров"],[1,0,"РеализацияТоваров","Реализация товаров \"розница\""],[1,0,"УстановкаЦен"],[2,0,"ВзаиморасчётыСКонтрагентами"],[2,0,"ТоварыНаСкладах","Товары на складах"],[3,0,"ЦеныНоменклатуры","Цены номенклатуры"],[4,0,"НетВВыгрузке","AccumulationRegister.НетВВыгрузке"]],"ref":[2,0,2,1,3,0],"mov":[3,7,3,6,3,8,4,7,4,9],"types":[["Catalog","Спр","Справочник","#6b7cff"],["Document","Док","Документ","#d64545"],["AccumulationRegister","РН","Регистр накопления","#16a34a"],["InformationRegister","РС","Регистр сведений","#0ea5e9"],["?","?","Не найден в выгрузке","#a33"]],"subs":[["","Вне подсистем"],["Продажи","Продажи"]],"typeOrder":["Catalog","Document","DocumentJournal","AccumulationRegister","InformationRegister","AccountingRegister","CalculationRegister","ChartOfCharacteristicTypes","ChartOfAccounts","ChartOfCalculationTypes","BusinessProcess","Task","DataProcessor","Report","ExchangePlan","Enum","?"],"cfg":"ДемоКонфигурация","root":"tests\\fixtures\\sample_dump","at":"2026-08-25T08:51:39+00:00"}</script>
 <script>
 (function () {
 "use strict";
 const D = JSON.parse(document.getElementById("data").textContent);
 
 /* ---------- индексы ---------- */
-// nodes: [kindIdx, subIdx, name, label, comment], edges: [src, dst, isMovement]
+// nodes: [kindIdx, subIdx, name, label, comment] — хвостовые пустые поля
+// в данных опущены, обращение к ним даёт undefined и работает как "".
+// Рёбра приходят двумя плоскими списками пар: D.ref (ссылки) и D.mov
+// (движения). Плоский список вместо массива троек — это и десятки килобайт
+// файла, и 13 тысяч несозданных временных массивов при разборе JSON.
 const N = D.nodes.length;
 const TP = D.types;            // [[kind, abbr, title, color], ...]
 const SB = D.subs;             // [[name, label], ...]
+const REF_N = D.ref.length >> 1, MOV_N = D.mov.length >> 1;
+const EDGE_N = REF_N + MOV_N;
 const deps = Array.from({length:N}, () => []);
 const usedBy = Array.from({length:N}, () => []);
 const mov = Array.from({length:N}, () => []);
-for (const [a, b, m] of D.edges) {
-  (m ? mov[a] : deps[a]).push(b);
-  usedBy[b].push(a);
+for (let k = 0; k < D.ref.length; k += 2) {
+  const a = D.ref[k], b = D.ref[k + 1];
+  deps[a].push(b); usedBy[b].push(a);
 }
-const degOf = i => deps[i].length + mov[i].length + usedBy[i].length;
-const outOf = i => deps[i].concat(mov[i]);
+for (let k = 0; k < D.mov.length; k += 2) {
+  const a = D.mov[k], b = D.mov[k + 1];
+  mov[a].push(b); usedBy[b].push(a);
+}
+// Степень считается один раз в типизированный массив: её читают и сортировка
+// хабов (N log N обращений), и разметка каждой плашки, и каждая строка
+// карточки. Обёртка degOf сохранена, чтобы не трогать вызовы в других местах.
+const DEG = new Int32Array(N);
+for (let i = 0; i < N; i++) DEG[i] = deps[i].length + mov[i].length + usedBy[i].length;
+const degOf = i => DEG[i];
+// Исходящие связи (ссылки + движения) склеиваем один раз при загрузке.
+// outOf зовётся в подсветке и в отрисовке линий, то есть на каждое движение
+// мыши, а concat каждый раз лепил новый массив: на хабе вроде «Партнеров»
+// это 213 элементов мусора на кадр. Когда движений нет, переиспользуем сам
+// deps[i] — копия не нужна. Массивы out[i] только читаются, менять их нельзя:
+// они могут быть тем же объектом, что и deps[i].
+const out = deps.map((d, i) => (mov[i].length ? d.concat(mov[i]) : d));
+const outOf = i => out[i];
 
 const nm = i => D.nodes[i][2];
 const lbl = i => D.nodes[i][3] || D.nodes[i][2];
@@ -309,7 +382,7 @@ function subColor(i) { return PALETTE[i % PALETTE.length]; }
 
 /* ---------- шапка ---------- */
 document.getElementById("s-obj").textContent = N;
-document.getElementById("s-lnk").textContent = D.edges.length;
+document.getElementById("s-lnk").textContent = EDGE_N;
 document.getElementById("s-sub").textContent = SB.length;
 
 /* ---------- чипы ---------- */
@@ -366,33 +439,53 @@ function paintChips() {
 /* ---------- панели ---------- */
 const cols = document.getElementById("cols");
 const panels_ = [];
+const panelEls = [];           // тот же список без обёрток: panels() зовут часто
 const MIN_COL = 340, COL_GAP = 16;
 const bySub = Array.from({length: SB.length}, () => []);
 for (let i = 0; i < N; i++) bySub[subIdx(i)].push(i);
 
 const HUB = new Set();
 {
-  const sorted = Array.from({length: N}, (_, i) => i).sort((a, b) => degOf(b) - degOf(a));
+  const sorted = Array.from({length: N}, (_, i) => i).sort((a, b) => DEG[b] - DEG[a]);
   sorted.slice(0, Math.ceil(N * 0.03)).forEach(i => HUB.add(i));
 }
 
+// Мерная колонка, она же контейнер, в котором разбирается вся разметка.
+// Объявлены вне блока построения: блок нужен, чтобы разметка стала мусором
+// сразу после разбора, но эти таблицы читает фильтрация всё время работы.
+const grpOf = new Int32Array(N);      // плашка -> индекс группы
+const panOf = new Int32Array(N);      // плашка -> индекс панели
+let grpEls = [];                      // .grp по индексу группы
+const probe = document.createElement("div");
+probe.className = "col";
+
+/* Разметка всех панелей собирается одной строкой и разбирается парсером
+   браузера за один проход. Раньше на каждую из 3276 плашек приходился свой
+   createElement + innerHTML: каждый innerHTML — отдельный запуск парсера
+   HTML со своим фрагментом, плюс по три замыкания-обработчика на плашку,
+   то есть около десяти тысяч подписок на события. Теперь обработчики висят
+   на общем контейнере и разбирают событие по всплытию.
+
+   Всё построение — в блоке: строка разметки и массив её кусков после разбора
+   не нужны, и в блоке они становятся мусором сразу, а не живут до закрытия
+   вкладки, как жили бы переменные внешней функции. */
+{
 const order = new Map(D.typeOrder.map((k, i) => [k, i]));
+const emitted = [];            // порядок плашек в разметке -> индекс узла
+// Принадлежность плашки к группе и панели фиксируем прямо при выпуске
+// разметки: фильтрация иначе выясняла бы её заново на каждый ввод символа
+// обходом поддеревьев, уже пройденных её собственным циклом.
+let panSeq = -1, grpSeq = -1;
+const html = [];
 SB.forEach((s, si) => {
   const list = bySub[si];
   if (!list.length) return;
-  const pan = document.createElement("section");
-  pan.className = "pan";
-  pan.dataset.sub = si;
-  pan.innerHTML = '<h2><span class="bar" style="background:' + subColor(si) + '"></span>' +
-                  '<span class="fold">▼</span>' +
-                  '<span class="nm">' + esc(s[1] || s[0]) + '</span>' +
-                  '<span class="n">' + list.length + "</span></h2>";
-  pan.querySelector("h2").onclick = e => {
-    e.stopPropagation();       // сворачивание не должно снимать закреплённый выбор
-    pan.classList.toggle("collapsed");
-    syncFoldButton();
-    if (state.hover !== null) drawLines(state.hover);  // плашки уехали
-  };
+  panSeq++;
+  html.push('<section class="pan" data-sub="', si, '">',
+            '<h2><span class="bar" style="background:', subColor(si), '"></span>',
+            '<span class="fold">▼</span>',
+            '<span class="nm">', esc(s[1] || s[0]), '</span>',
+            '<span class="n">', list.length, '</span></h2>');
   const groups = new Map();
   for (const i of list) {
     const k = kindIdx(i);
@@ -403,63 +496,132 @@ SB.forEach((s, si) => {
     (a, b) => (order.get(TP[a][0]) ?? 99) - (order.get(TP[b][0]) ?? 99)
   );
   for (const k of keys) {
-    const wrap = document.createElement("div");
-    wrap.className = "grp";
-    wrap.innerHTML = "<h3>" + esc(TP[k][2]) + "</h3>";
-    const box = document.createElement("div");
-    box.className = "nodes";
-    groups.get(k).sort((a, b) => lbl(a).localeCompare(lbl(b), "ru"))
-      .forEach(i => box.appendChild(mkNode(i)));
-    wrap.appendChild(box);
-    pan.appendChild(wrap);
+    grpSeq++;
+    html.push('<div class="grp"><h3>', esc(TP[k][2]), '</h3><div class="nodes">');
+    const tag = TP[k][1], color = TP[k][3];
+    for (const i of groups.get(k).sort((a, b) => lbl(a).localeCompare(lbl(b), "ru"))) {
+      emitted.push(i);
+      grpOf[i] = grpSeq; panOf[i] = panSeq;
+      // data-sub и data-type на плашке никто не читал — ни CSS, ни код:
+      // три тысячи лишних атрибутов в дереве и в строке разметки.
+      html.push('<button class="node', HUB.has(i) ? " hub" : "", '" data-id="', i, '">',
+                '<span class="tag" style="background:', color, '">', esc(tag), '</span>',
+                '<span class="lbl">', esc(lbl(i)), '</span>',
+                '<span class="deg">', DEG[i], '</span></button>');
+    }
+    html.push("</div></div>");
   }
-  panels_.push({ el: pan, weight: 0 });
+  html.push("</section>");
+});
+
+probe.innerHTML = html.join("");     // один разбор разметки на всю карту
+// Порядок .node в дереве совпадает с порядком выпуска, так что таблицу
+// el[] заполняем без разбора data-id.
+const list = probe.querySelectorAll(".node");
+for (let k = 0; k < emitted.length; k++) el[emitted[k]] = list[k];
+probe.querySelectorAll(".pan").forEach(p => {
+  panels_.push({ el: p, weight: 0 });
+  panelEls.push(p);
+});
+// Порядок .grp в дереве совпадает с порядком выпуска — индексы grpOf сходятся.
+grpEls = [...probe.querySelectorAll(".grp")];
+}
+
+// Обработчики на контейнере вместо трёх на каждую плашку.
+// Наведение обрабатывается ниже — с троттлингом по кадрам и сглаживанием.
+cols.addEventListener("click", e => {
+  const b = e.target.closest(".node");
+  if (b) { e.stopPropagation(); pin(+b.dataset.id); return; }
+  const h2 = e.target.closest("h2");
+  const pan = h2 && h2.parentElement;
+  if (!pan || !pan.classList.contains("pan")) return;
+  e.stopPropagation();         // сворачивание не должно снимать закреплённый выбор
+  pan.classList.toggle("collapsed");
+  syncFoldButton();
+  if (state.hover !== null) drawLines(state.hover);  // плашки уехали
 });
 
 measureWeights();
 layoutColumns();
+// Пропуск отрисовки невидимых панелей включаем только после замеров: иначе
+// offsetHeight вернул бы не настоящую высоту, а подставную.
+cols.classList.add("cv");
+
+/** Сколько колонок влезает по ширине. Ширина берётся без учёта выехавшей
+ *  карточки — она накрывает карту, а не сужает её. */
+/** Доступная ширина БЕЗ учёта выехавшей карточки.
+ *
+ *  Карточка отжимает доску, и если считать колонки по суженной ширине, их
+ *  станет меньше — панели поедут между колонками. Число колонок обязано
+ *  зависеть только от окна, поэтому отступ под карточку возвращаем обратно.
+ */
+function availWidth() {
+  const width = cols.clientWidth || document.body.clientWidth;
+  return width + (squeezed() ? panelW() + PANEL_GAP : 0);
+}
+
+function colCount() {
+  return Math.max(1, Math.floor((availWidth() + COL_GAP) / (MIN_COL + COL_GAP)));
+}
+
+/** Ширина одной колонки при таком числе колонок — ровно та, что даст флекс. */
+function colWidth(n) {
+  return Math.max(MIN_COL, (availWidth() - (n - 1) * COL_GAP) / n);
+}
 
 /** Измерить реальную высоту панелей в развёрнутом виде.
  *
  *  Оценка по числу объектов не работает: плашки переносятся по строкам, а
  *  длина подписей у всех разная — ошибка доходила до 8 крат и колонки выходили
  *  с разбросом 87%. Меряем один раз, до раскладки.
+ *
+ *  Мерная колонка теперь шириной ровно в будущую колонку (было — треть
+ *  ширины окна независимо от того, сколько колонок получится: при пяти
+ *  колонках панели мерились вдвое шире реальных и переносы строк выходили
+ *  другие). И все панели измеряются за один заход: сначала DOM не трогаем,
+ *  потом читаем высоты подряд. Первое чтение вызывает пересчёт раскладки,
+ *  остальные берут готовое — один пересчёт вместо двадцати семи, каждый из
+ *  которых раньше шёл после своей вставки и удаления из дерева.
  */
 function measureWeights() {
-  const probe = document.createElement("div");
-  probe.className = "col";
   probe.style.cssText = "position:absolute;visibility:hidden;width:" +
-                        Math.max(MIN_COL, Math.floor(cols.clientWidth / 3)) + "px";
+                        colWidth(colCount()) + "px";
   cols.appendChild(probe);
-  for (const item of panels_) {
-    probe.appendChild(item.el);
-    item.weight = item.el.offsetHeight;
-    probe.removeChild(item.el);
+  for (const item of panels_) item.weight = item.el.offsetHeight;
+  hintHeights();
+}
+
+/** Подсказать браузеру высоту панели, чьё содержимое он пропустит.
+ *  Без неё пропущенная панель считается нулевой высоты, страница схлопывается
+ *  и прыгает полоса прокрутки. Значение — фактический замер, поэтому в момент
+ *  отрисовки панели ничего не сдвигается. Ключевое слово auto означает
+ *  «а если панель уже рисовалась — взять её настоящую высоту». */
+function hintHeights(remeasure) {
+  if (remeasure) {
+    // Ширина колонок изменилась — прежние подсказки врут. Замер требует
+    // настоящей раскладки, поэтому пропуск отрисовки на время замера снимаем.
+    // Дорого, но случается только при смене числа колонок.
+    cols.classList.remove("cv");
+    const h = panels_.map(item => item.el.offsetHeight);
+    panels_.forEach((item, k) => {
+      item.el.style.containIntrinsicHeight = "auto " + h[k] + "px";
+    });
+    cols.classList.add("cv");
+    return;
   }
-  cols.removeChild(probe);
+  for (const item of panels_) {
+    item.el.style.containIntrinsicHeight = "auto " + item.weight + "px";
+  }
 }
 
 /** Разложить панели по колонкам. Приписка постоянная: пока не изменилась
  *  ширина окна, панель остаётся в своей колонке при любом сворачивании. */
 function layoutColumns() {
-  // Ширину берём без учёта карточки: иначе при её открытии колонок станет
-  // меньше и панели поедут между ними — то самое прыганье, от которого
-  // избавлялись фиксированной припиской.
-  const width = (cols.clientWidth || document.body.clientWidth) +
-                (squeezed() ? panelW() + PANEL_GAP : 0);
-  const n = Math.max(1, Math.floor((width + COL_GAP) / (MIN_COL + COL_GAP)));
+  const n = colCount();
   if (n === layoutColumns.n) return;
   layoutColumns.n = n;
 
-  cols.textContent = "";
-  const boxes = [];
   const load = new Array(n).fill(0);
-  for (let k = 0; k < n; k++) {
-    const c = document.createElement("div");
-    c.className = "col";
-    cols.appendChild(c);
-    boxes.push(c);
-  }
   // Жадно от самой высокой панели к самой низкой (LPT): в исходном порядке
   // панель-гигант приходит поздно и перекашивает колонку на 40-90%.
   const order = panels_.map((_, i) => i).sort((a, b) => panels_[b].weight - panels_[a].weight);
@@ -470,45 +632,49 @@ function layoutColumns() {
     pick[k].push(idx);
     load[k] += panels_[idx].weight;
   }
-  // Внутри колонки — снова исходный (алфавитный) порядок: искать подсистему
-  // глазами удобнее по алфавиту, чем по размеру.
+  // Колонки набираются в отсоединённом фрагменте и вставляются одним куском:
+  // раньше каждая из 27 панелей переносилась внутри живого дерева, и на
+  // каждый перенос браузер помечал раскладку устаревшей.
+  cols.textContent = "";
+  const frag = document.createDocumentFragment();
   for (let k = 0; k < n; k++) {
-    pick[k].sort((a, b) => a - b).forEach(idx => boxes[k].appendChild(panels_[idx].el));
+    const box = document.createElement("div");
+    box.className = "col";
+    // Внутри колонки — снова исходный (алфавитный) порядок: искать подсистему
+    // глазами удобнее по алфавиту, чем по размеру.
+    pick[k].sort((a, b) => a - b).forEach(idx => box.appendChild(panels_[idx].el));
+    frag.appendChild(box);
   }
+  cols.appendChild(frag);
+  if (cols.classList.contains("cv")) hintHeights(true);
 }
 
-function panels() { return panels_.map(p => p.el); }
+const panEls = panelEls;   // то же самое под именем, которое знает фильтрация
+function panels() { return panelEls; }
 
-function mkNode(i) {
-  const b = document.createElement("button");
-  b.className = "node" + (HUB.has(i) ? " hub" : "");
-  b.dataset.id = i;
-  b.dataset.sub = subIdx(i);
-  b.dataset.type = kindIdx(i);
-  b.innerHTML = '<span class="tag" style="background:' + TP[kindIdx(i)][3] + '">' +
-                esc(TP[kindIdx(i)][1]) + "</span>" +
-                '<span class="lbl">' + esc(lbl(i)) + "</span>" +
-                '<span class="deg">' + degOf(i) + "</span>";
-  b.onmouseenter = () => { if (state.pinned === null) focusOn(i); };
-  b.onmouseleave = () => { if (state.pinned === null) focusOn(null); };
-  b.onclick = e => { e.stopPropagation(); pin(i); };
-  el[i] = b;
-  return b;
-}
 
 /* ---------- подсветка ---------- */
 const svg = document.getElementById("links");
 const board = document.getElementById("board");
 const finfo = document.getElementById("focusinfo");
 
+// Индексы плашек, на которых сейчас висят классы подсветки. Раньше их
+// искали заново через document.querySelectorAll(".node.is-focus,…") —
+// обход всех 3276 плашек ради снятия классов с десятка. Помним сами.
+const marked = [];
+
 function focusOn(i) {
+  cancelHover();               // явная смена фокуса отменяет отложенную
   // Закреплённый выбор снимается только явно (повторный клик, Esc, крестик,
   // клик по фону). Уход курсора его не трогает, иначе карточка и подсветка
   // разъезжаются.
   if (i === null && state.pinned !== null) return;
   state.hover = i;
-  document.querySelectorAll(".node.is-focus,.node.is-uses,.node.is-usedby")
-    .forEach(n => n.classList.remove("is-focus", "is-uses", "is-usedby"));
+  for (const j of marked) {
+    const b = el[j];
+    if (b) b.classList.remove("is-focus", "is-uses", "is-usedby");
+  }
+  marked.length = 0;
   if (i === null) {
     document.body.classList.remove("focus");
     clearLines();
@@ -516,14 +682,63 @@ function focusOn(i) {
     return;
   }
   document.body.classList.add("focus");
-  if (el[i]) el[i].classList.add("is-focus");
-  outOf(i).forEach(d => el[d] && el[d].classList.add("is-uses"));
-  usedBy[i].forEach(u => el[u] && el[u].classList.add("is-usedby"));
+  if (el[i]) { el[i].classList.add("is-focus"); marked.push(i); }
+  outOf(i).forEach(d => { if (el[d]) { el[d].classList.add("is-uses"); marked.push(d); } });
+  usedBy[i].forEach(u => { if (el[u]) { el[u].classList.add("is-usedby"); marked.push(u); } });
   const m = mov[i].length ? ", движения в " + mov[i].length : "";
   finfo.textContent = lbl(i) + " — ссылается на " + deps[i].length +
                       m + ", используется в " + usedBy[i].length;
   drawLines(i);
 }
+
+/* ---------- наведение: делегирование + сглаживание ---------- */
+
+/** Индекс плашки под целью события или null. */
+function nodeAt(t) {
+  const b = t && t.nodeType === 1 ? t.closest(".node") : null;
+  return b ? +b.dataset.id : null;
+}
+
+/* Гашение включается классом body.focus, а это правило `body.focus .node`
+   по всем 3276 плашкам — пересчёт стиля всего полотна. Пока курсор идёт
+   по плашкам, класс держится и меняются только несколько подсветок; беда
+   в зазорах между плашками: mouseout гасил карту, следующий mouseenter
+   зажигал заново — два полных пересчёта на каждые 4px пути курсора.
+   Поэтому наведение применяем раз в кадр, а СНЯТИЕ откладываем на GRACE.
+   Отклик не страдает: подсветка появляется в ближайшем кадре, задержка
+   есть только у исчезновения. */
+const GRACE = 90;
+let hoverRaf = 0, hoverWant = null, blurTimer = 0;
+
+function cancelHover() {
+  if (hoverRaf) { cancelAnimationFrame(hoverRaf); hoverRaf = 0; }
+  if (blurTimer) { clearTimeout(blurTimer); blurTimer = 0; }
+}
+
+function hoverNode(i) {
+  if (state.pinned !== null) return;   // закреплённый выбор наведением не сбить
+  if (blurTimer) { clearTimeout(blurTimer); blurTimer = 0; }
+  if (i === state.hover && !hoverRaf) return;   // курсор всё в той же плашке
+  hoverWant = i;
+  if (hoverRaf) return;                // в этом кадре вызов уже запланирован
+  hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; focusOn(hoverWant); });
+}
+
+function hoverOut() {
+  if (state.pinned !== null || blurTimer) return;
+  if (state.hover === null && !hoverRaf) return;
+  blurTimer = setTimeout(() => { blurTimer = 0; focusOn(null); }, GRACE);
+}
+
+// Обработчики на контейнер вместо трёх на каждую из 3276 плашек.
+// Клик обрабатывается выше, вместе со сворачиванием панели по заголовку:
+// два обработчика клика на одном элементе stopPropagation не разводит,
+// они срабатывали оба и выбор тут же снимался повторным pin().
+cols.addEventListener("mouseover", e => {
+  const i = nodeAt(e.target);
+  if (i === null) hoverOut(); else hoverNode(i);
+});
+cols.addEventListener("mouseleave", hoverOut);
 
 function pin(i) {
   if (state.pinned === i) { state.pinned = null; focusOn(null); closeDetail(); return; }
@@ -543,13 +758,95 @@ document.addEventListener("keydown", e => {
 });
 
 /* ---------- линии ---------- */
-function clearLines() {
-  while (svg.firstChild) svg.removeChild(svg.firstChild);
-  document.querySelectorAll(".fcnt").forEach(b => b.remove());
-}
-
 const SVGNS = "http://www.w3.org/2000/svg";
 const C_USES = "#0ea5e9", C_USEDBY = "#e2872b";
+
+/* Все связи узла рисуются шестью ПОСТОЯННЫМИ <path>, а не тремя SVG-узлами на
+   каждую связь. Для хаба «Партнеры» (213 связей) это 6 элементов вместо 639:
+   число DOM-узлов больше не зависит от степени, а перерисовка сводится к
+   присваиванию атрибута d. Создание/удаление элементов — самая дорогая часть
+   работы с DOM, атрибут дешевле на порядки. */
+function layer(stroke, width, opacity) {
+  const p = document.createElementNS(SVGNS, "path");
+  p.setAttribute("fill", "none");
+  p.setAttribute("stroke", stroke);
+  p.setAttribute("stroke-width", width);
+  p.setAttribute("stroke-opacity", opacity);
+  p.setAttribute("stroke-linecap", "round");
+  svg.appendChild(p);
+  return p;
+}
+/* Порядок создания = порядок наложения. Белая подложка теперь одним нижним
+   слоем: раньше halo рисовался перед каждой линией и подрезал уже нарисованные
+   соседние. Заявленная задача halo — читаемость поверх плашек и текста —
+   сохраняется полностью, а «нарезка» соседних линий уходит. */
+const LN_HALO = layer("#fff", "3.4", ".85");
+const LN_USES = layer(C_USES, "1.4", ".8");
+const LN_USEDBY = layer(C_USEDBY, "1.4", ".8");
+/* Кружок на конце — точка того же path-слоя: "M x,y l .01 0" с круглым торцом
+   даёт круг радиуса stroke-width/2 (2.8 цветной + белая кайма до 3.3, как у
+   прежнего <circle r=2.8 stroke-width=1>). 213 <circle> сжимаются в 3 строки. */
+const DT_HALO = layer("#fff", "6.6", "1");
+const DT_USES = layer(C_USES, "5.6", "1");
+const DT_USEDBY = layer(C_USEDBY, "5.6", "1");
+const LAYERS = [LN_HALO, LN_USES, LN_USEDBY, DT_HALO, DT_USES, DT_USEDBY];
+
+/* Буферы path-данных: [0] — «ссылается на», [1] — «на него ссылаются».
+   Копим строками и отдаём в DOM одним присваиванием на слой. */
+const bufLn = ["", ""], bufDt = ["", ""];
+const badges = [];          // созданные .fcnt — чтобы снимать их без обхода документа
+let svgW = -1, svgH = -1;   // последний выставленный размер полотна
+
+/* Видимая полоса в координатах доски, с запасом. Кривая Безье целиком лежит
+   между ординатами своих концов: у всех четырёх контрольных точек y равен либо
+   a.y, либо b.y (см. curve — по горизонтали смещаются только x). Значит связь,
+   у которой ОБА конца по одну сторону от полосы, не даёт ни одного видимого
+   пикселя, и её можно не строить без потери информации. */
+let vTop = -Infinity, vBot = Infinity;
+const VMARGIN = 700;        // запас, он же порог «пора пересчитать отсечение»
+let drawnAtY = 0;           // scrollY на момент последней отрисовки
+
+/* Инвариант виден в консоли как drawLines.stats:
+   drawn + culled + folded + hidden + dup === deg, то есть каждая связь узла
+   учтена ровно одним способом. Отсечённые (culled) — связи, целиком лежащие вне
+   экрана: пользователь их и не увидел бы. Полные числа ему всё равно показывают
+   подпись фокуса и счётчики .fcnt, так что информация не теряется.
+   hdr — служебные линии к заголовкам свёрнутых панелей, они не связи, а
+   агрегаты, и в инвариант не входят. */
+const stats = { deg: 0, drawn: 0, culled: 0, folded: 0, hidden: 0, dup: 0, hdr: 0 };
+
+/* Троттлинг: scroll на странице в 33000px и mouseenter при проводке мышью над
+   картой дают десятки событий на кадр, а осмысленная отрисовка нужна одна.
+   drawLines только регистрирует заявку, реальная работа — раз в кадр, перед
+   отрисовкой браузера. Заявки схлопываются: держим последнюю. */
+const NODRAW = -1;
+let pendingDraw = NODRAW, rafId = 0;
+
+function clearLines() {
+  pendingDraw = NODRAW;                 // отменяем заявку, если она ещё висит
+  bufLn[0] = bufLn[1] = bufDt[0] = bufDt[1] = "";
+  for (const p of LAYERS) p.removeAttribute("d");
+  for (const b of badges) b.remove();
+  badges.length = 0;
+}
+
+function drawLines(i) {
+  pendingDraw = i;
+  if (!rafId) rafId = requestAnimationFrame(runDraw);
+}
+drawLines.stats = stats;
+
+function runDraw() {
+  rafId = 0;
+  const i = pendingDraw;
+  pendingDraw = NODRAW;
+  if (i !== NODRAW && i !== null && i !== undefined) drawLinesNow(i);
+}
+
+/* Плашка -> её панель (DOM-элемент). Связь структурная и не меняется никогда,
+   а closest() для каждой из 213 целей хаба — 213 обходов дерева вверх на кадр.
+   Имя отличается от panOf в фильтрации: там индекс панели, здесь сам узел. */
+const panElOf = new Array(N);
 
 /** Куда физически вести линию: к самой плашке, а если её панель свёрнута —
  *  к заголовку панели. Возвращает null, если объект не виден вообще. */
@@ -557,59 +854,100 @@ function anchorEl(j) {
   const b = el[j];
   if (!b) return null;
   if (b.offsetParent !== null) return b;
-  const pan = b.closest(".pan");
+  let pan = panElOf[j];
+  if (pan === undefined) pan = panElOf[j] = b.closest(".pan");
   if (!pan || pan.offsetParent === null) return null;
   return pan.querySelector("h2");
 }
 
 /** Узел скрыт фильтром — это осознанное исключение пользователем,
- *  в отличие от сворачивания, которое лишь складывает панель. */
-function filteredOut(j) {
-  return document.body.classList.contains("filtered") && el[j].classList.contains("miss");
+ *  в отличие от сворачивания, которое лишь складывает панель.
+ *  filtering передаётся снаружи: читать класс body на каждую из сотен целей
+ *  незачем, за один кадр он не меняется. */
+function filteredOut(j, filtering) {
+  if (filtering === undefined) filtering = document.body.classList.contains("filtered");
+  return filtering && el[j].classList.contains("miss");
 }
 
-function drawLines(i) {
+function drawLinesNow(i) {
   clearLines();
   if (!state.lines) return;
+
+  /* --- ФАЗА ЧТЕНИЯ ---
+     Ни одной записи в DOM до самого конца функции. Раньше drawLines чередовал
+     getBoundingClientRect с appendChild, и каждое чтение после записи заставляло
+     браузер заново считать раскладку страницы в 33000px (layout thrashing).
+     Теперь единственная запись перед чтениями — clearLines выше, то есть один
+     пересчёт раскладки на всю перерисовку вместо сотен. */
   const br = board.getBoundingClientRect();
-  svg.setAttribute("width", board.offsetWidth);
-  svg.setAttribute("height", board.offsetHeight);
+  const bw = board.offsetWidth, bh = board.offsetHeight;
+  drawnAtY = window.scrollY;
+  vTop = -br.top - VMARGIN;
+  vBot = -br.top + window.innerHeight + VMARGIN;
+
   const srcEl = anchorEl(i);
   if (!srcEl) return;
   const A = ctr(srcEl, br);
+
+  const filtering = document.body.classList.contains("filtered");
+  stats.deg = 0; stats.drawn = 0; stats.culled = 0;
+  stats.folded = 0; stats.hidden = 0; stats.dup = 0; stats.hdr = 0;
 
   const seen = { uses: new Set(), usedby: new Set() };
   const folded = new Map();   // заголовок панели -> счётчики по направлениям
 
   const route = (j, color, dir) => {
-    if (filteredOut(j)) return;
+    stats.deg++;
+    if (filteredOut(j, filtering)) { stats.hidden++; return; }
     const target = anchorEl(j);
-    if (!target) return;
+    if (!target) { stats.hidden++; return; }
     if (target !== el[j]) {
       // Цель внутри свёрнутой панели: связь не теряем, а копим на заголовке.
+      // Агрегация идёт ДО всякого отсечения по видимости — счётчик .fcnt
+      // обязан быть полным независимо от того, видна панель или нет.
       let rec = folded.get(target);
       if (!rec) folded.set(target, rec = { uses: 0, usedby: 0 });
       rec[dir]++;
+      stats.folded++;
       return;
     }
-    if (seen[dir].has(j)) return;
+    if (seen[dir].has(j)) { stats.dup++; return; }
     seen[dir].add(j);
     // Взаимная ссылка (A->B и B->A) — две линии со сдвигом, иначе одно
     // направление молча пропадёт и картина снова врёт.
     const mutual = dir === "usedby" && seen.uses.has(j);
-    curve(A, ctr(target, br), color, mutual ? 4 : 0);
+    // curve возвращает false, если связь отсечена как заведомо невидимая:
+    // она не пропала, а честно посчитана в culled.
+    if (curve(A, ctr(target, br), color, mutual ? 4 : 0)) stats.drawn++;
+    else stats.culled++;
   };
 
   outOf(i).forEach(j => route(j, C_USES, "uses"));
   usedBy[i].forEach(j => route(j, C_USEDBY, "usedby"));
 
+  const foldedList = [];
   for (const [h2, rec] of folded) {
     const B = ctr(h2, br);
     // Разводим по вертикали, иначе две линии к одному заголовку сливаются.
-    if (rec.uses) curve(A, B, C_USES, -4);
-    if (rec.usedby) curve(A, B, C_USEDBY, 4);
-    badge(h2, rec);
+    if (rec.uses && curve(A, B, C_USES, -4)) stats.hdr++;
+    if (rec.usedby && curve(A, B, C_USEDBY, 4)) stats.hdr++;
+    foldedList.push([h2, rec]);
   }
+
+  /* --- ФАЗА ЗАПИСИ --- всё, что трогает DOM, собрано здесь. */
+  if (bw !== svgW) svg.setAttribute("width", svgW = bw);
+  if (bh !== svgH) svg.setAttribute("height", svgH = bh);
+  const allLn = bufLn[0] + bufLn[1];
+  if (allLn) LN_HALO.setAttribute("d", allLn);
+  if (bufLn[0]) LN_USES.setAttribute("d", bufLn[0]);
+  if (bufLn[1]) LN_USEDBY.setAttribute("d", bufLn[1]);
+  const allDt = bufDt[0] + bufDt[1];
+  if (allDt) DT_HALO.setAttribute("d", allDt);
+  if (bufDt[0]) DT_USES.setAttribute("d", bufDt[0]);
+  if (bufDt[1]) DT_USEDBY.setAttribute("d", bufDt[1]);
+  // Значки на заголовках создаются последними и всегда все: их максимум по два
+  // на панель (27 панелей), зато они и есть та информация, которую нельзя терять.
+  for (const [h2, rec] of foldedList) badge(h2, rec);
 }
 
 /** Счётчик свёрнутых связей прямо в заголовке панели. */
@@ -623,34 +961,34 @@ function badge(h2, rec) {
     s.title = n + (color === C_USES ? " ссылок отсюда" : " ссылок сюда") +
               " — разверните панель";
     h2.insertBefore(s, h2.querySelector(".n"));
+    badges.push(s);
   };
   add(rec.uses, C_USES);
   add(rec.usedby, C_USEDBY);
 }
 
+const rp = v => Math.round(v * 10) / 10;
+
+/** Возвращает true, если линия построена, и false, если отсечена как невидимая. */
 function curve(A, B0, color, dy) {
   const B = { x: B0.x, y: B0.y + dy, w: B0.w, h: B0.h };
+  // Отсечение по видимой полосе: оба конца выше или оба ниже — вся кривая
+  // гарантированно вне экрана (её y-размах равен размаху концов), рисовать
+  // нечего. Ни один видимый пиксель при этом не пропадает.
+  if ((A.y < vTop && B.y < vTop) || (A.y > vBot && B.y > vBot)) return false;
   const a = anchor(A, B.x, B.y, 3), b = anchor(B, A.x, A.y, 5);
   const dx = Math.abs(b.x - a.x), off = Math.max(26, Math.min(dx * 0.45, 130));
-  const d = "M" + a.x + "," + a.y +
-            " C" + (a.x + (b.x > a.x ? off : -off)) + "," + a.y +
-            " " + (b.x + (b.x > a.x ? -off : off)) + "," + b.y +
-            " " + b.x + "," + b.y;
-  // Белая подложка: линия читается поверх плашек и текста.
-  const halo = document.createElementNS(SVGNS, "path");
-  halo.setAttribute("d", d); halo.setAttribute("fill", "none");
-  halo.setAttribute("stroke", "#fff"); halo.setAttribute("stroke-width", "3.4");
-  halo.setAttribute("stroke-opacity", ".85"); halo.setAttribute("stroke-linecap", "round");
-  svg.appendChild(halo);
-  const p = document.createElementNS(SVGNS, "path");
-  p.setAttribute("d", d); p.setAttribute("fill", "none");
-  p.setAttribute("stroke", color); p.setAttribute("stroke-width", "1.4");
-  p.setAttribute("stroke-opacity", ".8"); p.setAttribute("stroke-linecap", "round");
-  svg.appendChild(p);
-  const c = document.createElementNS(SVGNS, "circle");
-  c.setAttribute("cx", b.x); c.setAttribute("cy", b.y); c.setAttribute("r", "2.8");
-  c.setAttribute("fill", color); c.setAttribute("stroke", "#fff"); c.setAttribute("stroke-width", "1");
-  svg.appendChild(c);
+  // Координаты округляются до десятой пикселя: getBoundingClientRect отдаёт
+  // числа вида 123.45678901234567, и без округления строка d раздувается втрое
+  // на пустом месте — браузеру её ещё разбирать. Глазу 0.1px недоступен.
+  const d = "M" + rp(a.x) + "," + rp(a.y) +
+            "C" + rp(a.x + (b.x > a.x ? off : -off)) + "," + rp(a.y) +
+            " " + rp(b.x + (b.x > a.x ? -off : off)) + "," + rp(b.y) +
+            " " + rp(b.x) + "," + rp(b.y);
+  const k = color === C_USES ? 0 : 1;
+  bufLn[k] += d;
+  bufDt[k] += "M" + rp(b.x) + "," + rp(b.y) + "l.01 0";
+  return true;
 }
 function ctr(node, br) {
   const r = node.getBoundingClientRect();
@@ -669,11 +1007,19 @@ window.addEventListener("resize", () => {
   clearTimeout(rt);
   rt = setTimeout(() => {
     layoutColumns();
+    svgW = svgH = -1;                 // ширина доски поменялась — размер полотна пересчитать
     if (state.hover !== null) drawLines(state.hover);
   }, 120);
 });
 window.addEventListener("scroll", () => {
-  if (state.hover !== null) drawLines(state.hover);
+  if (state.hover === null || !state.lines) return;
+  /* Координаты линий отсчитываются от доски, а не от окна, и от прокрутки не
+     зависят — сама по себе перерисовка при скролле не нужна. Единственное, что
+     меняется, — набор отсечённых связей, и пока страница уехала меньше чем на
+     VMARGIN, он не мог измениться: отсекали с запасом. Отсюда 0 работы на
+     подавляющем большинстве событий вместо полной перерисовки на каждое. */
+  if (Math.abs(window.scrollY - drawnAtY) < VMARGIN) return;
+  drawLines(state.hover);
 }, { passive: true });
 
 /* ---------- карточка ---------- */
@@ -761,8 +1107,8 @@ function openHelp() {
 helpBtn.onclick = e => { e.stopPropagation(); openHelp(); };
 
 function helpBody() {
-  const movEdges = D.edges.filter(e => e[2]).length;
-  const refEdges = D.edges.length - movEdges;
+  const movEdges = MOV_N;      // рёбра приходят уже разделёнными по виду
+  const refEdges = REF_N;
   const legend = TP.map((t, i) => typeCount[i]
     ? '<span><b style="background:' + t[3] + '">' + esc(t[1]) + "</b>" +
       esc(t[2]) + " " + typeCount[i] + "</span>"
@@ -852,7 +1198,7 @@ function helpBody() {
       "<dl>" +
       dt("Конфигурация", esc(D.cfg || "—")) +
       dt("Объектов", N + " в " + SB.length + " подсистемах") +
-      dt("Связей", D.edges.length + ": ссылок " + refEdges + ", движений " + movEdges) +
+      dt("Связей", EDGE_N + ": ссылок " + refEdges + ", движений " + movEdges) +
       dt("Выгрузка", "<code>" + esc(D.root) + "</code>") +
       dt("Собрано", esc(D.at)) +
       "</dl>",
@@ -871,8 +1217,11 @@ function dt(term, desc) { return "<dt>" + term + "</dt><dd>" + desc + "</dd>"; }
 const foldBtn = document.getElementById("t-fold");
 
 function syncFoldButton() {
+  // Считаем счётчиком, а не filter(): функция зовётся из applyFilter,
+  // то есть на каждый ввод символа, а промежуточный массив здесь не нужен.
   const all = panels();
-  const open = all.filter(p => !p.classList.contains("collapsed")).length;
+  let open = 0;
+  for (const p of all) if (!p.classList.contains("collapsed")) open++;
   foldBtn.textContent = open ? "Свернуть все" : "Развернуть все";
   foldBtn.classList.toggle("on", open === 0);
 }
@@ -901,6 +1250,20 @@ function reveal(i) {
 /* ---------- фильтры и поиск ---------- */
 const q = document.getElementById("q");
 const qclr = document.getElementById("qclr");
+const sObj = document.getElementById("s-obj");
+
+// Подписи для поиска складываем один раз, в нижнем регистре. Раньше на
+// каждый введённый символ карта прогоняла 2 x 3276 вызовов toLowerCase,
+// то есть заново создавала 6552 строки.
+const lcLbl = new Array(N), lcNm = new Array(N);
+for (let i = 0; i < N; i++) { lcLbl[i] = lbl(i).toLowerCase(); lcNm[i] = nm(i).toLowerCase(); }
+
+// Текущее состояние классов плашек. DOM трогаем, только когда состояние
+// реально меняется: при наборе в поиске подавляющее большинство плашек
+// остаётся как было, а classList.toggle — это инвалидация стиля, даже
+// когда класс уже стоит (или уже снят).
+const missOn = new Uint8Array(N), hitOn = new Uint8Array(N);
+const grpVis = new Int32Array(grpEls.length), panVis = new Int32Array(panEls.length);
 
 function applyFilter() {
   const term = q.value.trim().toLowerCase();
@@ -908,6 +1271,7 @@ function applyFilter() {
   const anySub = state.selSub.size > 0, anyType = state.selType.size > 0;
   const filtering = term || anySub || anyType;
   document.body.classList.toggle("filtered", !!filtering);
+  grpVis.fill(0); panVis.fill(0);
   let shown = 0;
   for (let i = 0; i < N; i++) {
     const b = el[i];
@@ -915,28 +1279,40 @@ function applyFilter() {
     const ok =
       (!anySub || state.selSub.has(subIdx(i))) &&
       (!anyType || state.selType.has(kindIdx(i))) &&
-      (!term || lbl(i).toLowerCase().includes(term) || nm(i).toLowerCase().includes(term));
-    b.classList.toggle("miss", !ok);
-    b.classList.toggle("hit", !!term && ok);
-    if (ok) shown++;
+      (!term || lcLbl[i].includes(term) || lcNm[i].includes(term));
+    const miss = ok ? 0 : 1, hit = (term && ok) ? 1 : 0;
+    if (missOn[i] !== miss) { missOn[i] = miss; b.classList.toggle("miss", !ok); }
+    if (hitOn[i] !== hit) { hitOn[i] = hit; b.classList.toggle("hit", !!hit); }
+    // Видимость групп и панелей копим в том же проходе: принадлежность
+    // плашки известна с построения (grpOf / panOf).
+    if (ok) { shown++; grpVis[grpOf[i]]++; panVis[panOf[i]]++; }
   }
   // Заголовок типа без единого видимого объекта — визуальный мусор,
-  // панель целиком без объектов тем более.
-  document.querySelectorAll(".grp").forEach(g => {
-    g.classList.toggle("empty", !g.querySelector(".node:not(.miss)"));
-  });
-  document.querySelectorAll(".pan").forEach(p => {
-    const has = !!p.querySelector(".node:not(.miss)");
+  // панель целиком без объектов тем более. Считаем по накопленным
+  // счётчикам: прежние querySelector(".node:not(.miss)") на каждую из
+  // ~230 групп и 27 панелей заново обходили поддеревья, уже пройденные
+  // циклом выше.
+  for (let gi = 0; gi < grpEls.length; gi++) {
+    grpEls[gi].classList.toggle("empty", !grpVis[gi]);
+  }
+  for (let pi = 0; pi < panEls.length; pi++) {
+    const p = panEls[pi], has = panVis[pi] > 0;
     p.classList.toggle("empty", !has);
     // Найденное в свёрнутой панели осталось бы невидимым.
     if (filtering && has) p.classList.remove("collapsed");
-  });
+  }
   syncFoldButton();
-  document.getElementById("s-obj").textContent = filtering ? shown + " / " + N : N;
+  sObj.textContent = filtering ? shown + " / " + N : N;
   if (state.hover !== null) drawLines(state.hover);
 }
 
-q.addEventListener("input", applyFilter);
+// Ввод приходит пачками (удержание клавиши, вставка, автозамена): полный
+// пересчёт фильтра делаем раз в кадр, а не на каждое событие.
+let filterRaf = 0;
+q.addEventListener("input", () => {
+  if (filterRaf) return;
+  filterRaf = requestAnimationFrame(() => { filterRaf = 0; applyFilter(); });
+});
 qclr.onclick = () => { q.value = ""; applyFilter(); q.focus(); };
 document.getElementById("t-all").onclick = () => {
   state.selSub.clear(); state.selType.clear(); q.value = "";

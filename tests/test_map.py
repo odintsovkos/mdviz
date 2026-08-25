@@ -65,12 +65,13 @@ def test_html_payload_has_types_and_subs(map_graph):
         re.search(r'id="data">(.*?)</script>', text, re.S).group(1).replace(r"<\/", "</")
     )
     assert len(data["nodes"]) == len(map_graph.nodes)
-    assert len(data["edges"]) == len(map_graph.edges)
+    # Рёбра едут двумя плоскими списками пар: ref (ссылки) и mov (движения).
+    assert len(data["ref"]) + len(data["mov"]) == 2 * len(map_graph.edges)
     assert any(t[0] == "Catalog" for t in data["types"])
     assert any(s[0] == "Продажи" for s in data["subs"])
     # Индексы узлов и рёбер должны попадать в диапазон.
     n = len(data["nodes"])
-    assert all(0 <= a < n and 0 <= b < n for a, b, _ in data["edges"])
+    assert all(0 <= a < n for a in data["ref"] + data["mov"])
 
 
 def test_movement_edges_flagged_separately(map_graph):
@@ -78,8 +79,11 @@ def test_movement_edges_flagged_separately(map_graph):
     data = json.loads(
         re.search(r'id="data">(.*?)</script>', text, re.S).group(1).replace(r"<\/", "</")
     )
-    assert any(m == 1 for _, _, m in data["edges"]), "движения не помечены"
-    assert any(m == 0 for _, _, m in data["edges"]), "ссылки не помечены"
+    assert data["mov"], "движения не выделены в свой список"
+    assert data["ref"], "ссылки не выделены в свой список"
+    # Списки не пересекаются: одно ребро не может быть и тем и другим.
+    pairs = lambda seq: {(seq[k], seq[k + 1]) for k in range(0, len(seq), 2)}
+    assert not pairs(data["mov"]) & pairs(data["ref"])
 
 
 def test_html_has_collapse_controls(map_graph):
@@ -87,7 +91,10 @@ def test_html_has_collapse_controls(map_graph):
     text = render(map_graph, "html")
     assert 'id="t-fold"' in text
     assert ".pan.collapsed .grp{display:none}" in text
-    assert 'pan.querySelector("h2").onclick' in text
+    # Клик по заголовку ловится делегированием на общем контейнере: своих
+    # обработчиков у 27 панелей и 3276 плашек больше нет.
+    assert 'const h2 = e.target.closest("h2")' in text
+    assert 'pan.classList.toggle("collapsed")' in text
     # Найденное в свёрнутой панели должно раскрываться, иначе поиск немой.
     assert 'if (filtering && has) p.classList.remove("collapsed")' in text
     # Переход по строке карточки — через reveal, он тоже раскрывает панель.
@@ -227,7 +234,8 @@ def test_panel_shrinks_with_the_window(map_graph):
 def test_column_count_ignores_the_card(map_graph):
     """Иначе при открытии карточки колонок станет меньше и панели поедут."""
     text = render(map_graph, "html")
-    assert "(squeezed() ? panelW() + PANEL_GAP : 0)" in text
+    assert "width + (squeezed() ? panelW() + PANEL_GAP : 0)" in text
+    assert "function availWidth(" in text
 
 
 def test_lines_redrawn_after_panel_opens(map_graph):
@@ -249,3 +257,24 @@ def test_header_and_footer_squeeze_with_the_board(map_graph):
     # У шапки отступ на 22px меньше: её содержимое имеет собственные поля,
     # и правый край должен сойтись с картой.
     assert "body.squeezed #board{padding-right:calc(var(--panel-w) + 38px)}" in text
+
+
+def test_single_delegated_click_handler(map_graph):
+    """Два обработчика клика на одном контейнере stopPropagation не разводит.
+
+    При слиянии правок два обработчика оказались навешены разом: первый
+    закреплял выбор, второй тут же снимал его повторным pin().
+    """
+    text = render(map_graph, "html")
+    assert text.count('cols.addEventListener("click"') == 1
+    assert text.count('cols.addEventListener("mouseover"') == 1
+
+
+def test_filter_tables_declared_outside_build_block(map_graph):
+    """Построение обёрнуто в блок ради сборки мусора, но таблицы
+    принадлежности читает фильтрация всё время работы страницы."""
+    text = render(map_graph, "html")
+    decl = text.index("let grpEls = []")
+    probe = text.index('const probe = document.createElement("div")')
+    build = text.index("probe.innerHTML = html.join")
+    assert decl < probe < build, "объявления снова уехали внутрь блока построения"

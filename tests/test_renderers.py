@@ -79,7 +79,8 @@ def test_html_embeds_all_nodes_and_edges(graph: Graph):
     )
     data = json.loads(payload.group(1).replace(r"<\/", "</"))
     assert len(data["nodes"]) == len(graph.nodes)
-    assert len(data["edges"]) == len(graph.edges)
+    # Рёбра — двумя плоскими списками пар: ссылки и движения.
+    assert len(data["ref"]) + len(data["mov"]) == 2 * len(graph.edges)
 
 
 def test_html_escapes_closing_script_tag():
