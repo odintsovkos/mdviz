@@ -50,6 +50,9 @@ _TEMPLATE = r"""<!doctype html>
   --line:#e3e7ed; --line2:#cfd6e0; --accent:#2f6df6; --uses:#0ea5e9; --usedby:#e2872b;
   --shadow:0 1px 2px rgba(16,24,40,.05),0 4px 14px rgba(16,24,40,.06);
   --r:10px;
+  /* Карточка ужимается вместе с окном, чтобы карте всегда
+     оставалось место: перекрывать её нельзя ни при какой ширине. */
+  --panel-w:min(400px, 42vw);
 }
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
@@ -97,6 +100,18 @@ header{
 .hintmode{font-size:11px;color:var(--ink3);align-self:center}
 
 #board{position:relative;padding:16px 22px 90px}
+/* Карточка не накрывает карту, а отжимает её: иначе под панелью пропадает
+   целая колонка — на 1345px это треть всех объектов.
+   Сдвиг мгновенный: padding — свойство раскладки, его анимация заставляет
+   браузер пересчитывать положение трёх тысяч плашек каждый кадр. Панель при
+   этом выезжает плавно — у неё анимируется transform, он раскладку не трогает. */
+body.squeezed #board{padding-right:calc(var(--panel-w) + 38px)}
+/* Шапка и подвал отжимаются вместе с картой: иначе чипы-фильтры и кнопка
+   справки остаются во всю ширину и уходят под карточку.
+   Отступ на 22px меньше, чем у доски, потому что у их содержимого свои
+   боковые поля в 22px — правый край в итоге сходится с картой. */
+body.squeezed header,
+body.squeezed footer{padding-right:calc(var(--panel-w) + 16px)}
 #links{position:absolute;inset:0;pointer-events:none;z-index:20;overflow:visible}
 /* Флекс-колонки, а не CSS columns: многоколоночник пересобирает поток при
    любом изменении высоты, и раскрытие большой панели перебрасывает соседние
@@ -153,7 +168,7 @@ body.filtered .node.miss{display:none}
 .pan.empty,.grp.empty{display:none}
 
 #detail{
-  position:fixed;right:0;top:0;bottom:0;width:400px;max-width:92vw;background:#fff;border-left:1px solid var(--line);
+  position:fixed;right:0;top:0;bottom:0;width:var(--panel-w);background:#fff;border-left:1px solid var(--line);
   box-shadow:-8px 0 30px rgba(16,24,40,.10);transform:translateX(102%);transition:transform .22s cubic-bezier(.4,0,.2,1);
   z-index:60;display:flex;flex-direction:column
 }
@@ -295,6 +310,32 @@ const subIdx = i => D.nodes[i][1];
 
 const el = new Array(N);
 const state = { hover: null, pinned: null, help: false, lines: true, selSub: new Set(), selType: new Set() };
+
+/* Зазор между карточкой и картой — то же число, что в CSS. */
+const PANEL_GAP = 38;
+
+/** Фактическая ширина карточки: она задана как min(400px, 42vw) и в узком
+ *  окне меньше 400. Меряем, а не считаем, чтобы не расходиться с CSS. */
+function panelW() { return detail.getBoundingClientRect().width; }
+function squeezed() { return document.body.classList.contains("squeezed"); }
+
+/** Провести линии заново.
+ *
+ *  Нужна после каждого открытия и закрытия карточки: focusOn рисует линии
+ *  раньше, чем панель появится на экране, и без пересчёта в узком окне
+ *  перекрытые связи остались бы нарисованными под панелью.
+ */
+function redrawLines() {
+  if (state.hover !== null) drawLines(state.hover);
+}
+
+/** Отжать карту под карточку (или вернуть обратно) и провести линии следом. */
+function setSqueeze(on) {
+  const want = on;
+  if (want === squeezed()) return;
+  document.body.classList.toggle("squeezed", want);
+  redrawLines();   // плашки переехали, координаты изменились
+}
 
 function esc(s) {
   return String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
@@ -441,7 +482,11 @@ function measureWeights() {
 /** Разложить панели по колонкам. Приписка постоянная: пока не изменилась
  *  ширина окна, панель остаётся в своей колонке при любом сворачивании. */
 function layoutColumns() {
-  const width = cols.clientWidth || document.body.clientWidth;
+  // Ширину берём без учёта карточки: иначе при её открытии колонок станет
+  // меньше и панели поедут между ними — то самое прыганье, от которого
+  // избавлялись фиксированной припиской.
+  const width = (cols.clientWidth || document.body.clientWidth) +
+                (squeezed() ? panelW() + PANEL_GAP : 0);
   const n = Math.max(1, Math.floor((width + COL_GAP) / (MIN_COL + COL_GAP)));
   if (n === layoutColumns.n) return;
   layoutColumns.n = n;
@@ -700,6 +745,8 @@ function openDetail(i) {
     "</div>" +
     '<div class="db">' + sections + "</div>";
   detail.classList.add("open");
+  setSqueeze(true);
+  redrawLines();   // теперь карточка на экране: учесть перекрытие
   detail.querySelector("#dclose2").onclick = () => {
     state.pinned = null; focusOn(null); closeDetail();
   };
@@ -728,6 +775,8 @@ function sec(title, color, list) {
 }
 function closeDetail() {
   detail.classList.remove("open");
+  setSqueeze(false);
+  redrawLines();   // перекрытия больше нет, счётчики на кромке не нужны
   state.help = false;
   helpBtn.classList.remove("on");
 }
@@ -774,12 +823,22 @@ function helpBody() {
       "видно отдельно. Число на плашке справа — общее количество связей.</p>",
     ]),
 
+    block("Карточка не закрывает карту", [
+      "<p>Пока карточка открыта, карта отжимается влево, а не уходит под неё: " +
+      "иначе крайняя колонка пропадала бы целиком — на широком экране это " +
+      "треть всех объектов. Колонки при этом сужаются, но панели остаются " +
+      "каждая в своей — ничего не перескакивает.</p>",
+      "<p>В узком окне карточка ужимается вместе с ним, так что место карте " +
+      "остаётся при любой ширине.</p>",
+    ]),
+
     block("Свёрнутые панели", [
       "<p>Связь в свёрнутую панель не теряется: линия идёт к её заголовку, " +
       "а на заголовке появляется счётчик — сколько связей туда " +
       '(<span class="sw" style="background:' + C_USES + '"></span>) ' +
       'и оттуда (<span class="sw" style="background:' + C_USEDBY + '"></span>). ' +
-      "Сумма счётчиков и прямых линий всегда равна полному числу связей объекта.</p>",
+      "Сумма счётчиков и прямых линий всегда равна полному числу связей " +
+      "объекта — где бы они ни прятались.</p>",
       "<p>Панель закреплена за своей колонкой: сворачивание не переставляет " +
       "соседние панели.</p>",
     ]),

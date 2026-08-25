@@ -203,3 +203,49 @@ def test_chip_rows_are_titled(map_graph):
     assert '<div class="chips-title">Подсистемы</div>' in text
     assert '<div class="chips-title">Объекты метаданных</div>' in text
     assert ".chips-title{" in text
+
+
+def test_card_squeezes_the_map_instead_of_covering_it(map_graph):
+    """Карточка перекрывала крайнюю колонку — треть объектов на широком экране."""
+    text = render(map_graph, "html")
+    assert "body.squeezed #board{padding-right:calc(var(--panel-w) + 38px)}" in text
+    assert "function setSqueeze(" in text
+    # Анимировать padding на 3276 плашках — пересчёт раскладки каждый кадр,
+    # плюс браузер не интерполирует переход в calc() и застревает на старте.
+    assert "transition:padding-right" not in text
+
+
+def test_panel_shrinks_with_the_window(map_graph):
+    """Порога, ниже которого карта закрывалась, быть не должно:
+    карточка ужимается вместе с окном и место карте остаётся всегда."""
+    text = render(map_graph, "html")
+    assert "--panel-w:min(400px, 42vw)" in text
+    assert "SQUEEZE_MIN" not in text, "вернулось исключение по ширине окна"
+    assert "function panelW(" in text
+
+
+def test_column_count_ignores_the_card(map_graph):
+    """Иначе при открытии карточки колонок станет меньше и панели поедут."""
+    text = render(map_graph, "html")
+    assert "(squeezed() ? panelW() + PANEL_GAP : 0)" in text
+
+
+def test_lines_redrawn_after_panel_opens(map_graph):
+    """focusOn рисует линии до появления карточки — без пересчёта
+    перекрытые связи остались бы нарисованными под ней."""
+    text = render(map_graph, "html")
+    assert "function redrawLines(" in text
+    assert text.count("redrawLines();") >= 3
+
+
+def test_header_and_footer_squeeze_with_the_board(map_graph):
+    """Сжиматься должна вся страница, а не только карта.
+
+    Иначе чипы-фильтры и кнопка справки остаются во всю ширину
+    и уходят под выехавшую карточку.
+    """
+    text = render(map_graph, "html")
+    assert "body.squeezed header,\nbody.squeezed footer{padding-right:calc(var(--panel-w) + 16px)}" in text
+    # У шапки отступ на 22px меньше: её содержимое имеет собственные поля,
+    # и правый край должен сойтись с картой.
+    assert "body.squeezed #board{padding-right:calc(var(--panel-w) + 38px)}" in text
