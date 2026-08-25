@@ -135,13 +135,33 @@ body.focus .pan.collapsed:has(.fcnt){box-shadow:var(--shadow),0 0 0 2px rgba(47,
 .node{
   border:1px solid var(--line2);background:#fff;border-radius:7px;padding:3px 8px 3px 6px;cursor:pointer;
   font-size:11.5px;color:var(--ink);display:inline-flex;align-items:center;gap:5px;max-width:100%;
-  transition:opacity .12s,border-color .12s,background .12s,box-shadow .12s
+  /* opacity намеренно НЕ анимируется. Гашение включается правилом
+     `body.focus .node`, то есть меняет прозрачность разом у всех 3276
+     плашек: с transition это три тысячи одновременных переходов, которые
+     браузер интерполирует и перерисовывает каждый кадр на протяжении
+     .12s — и так на каждое наведение. Остальные три свойства меняются
+     только у нескольких подсвеченных плашек, их анимировать дёшево. */
+  transition:border-color .12s,background .12s,box-shadow .12s
 }
 .node .tag{font-size:8.5px;font-weight:700;color:#fff;border-radius:3px;padding:1px 3px;flex:none}
 .node .lbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .node .deg{color:var(--ink3);font-size:9.5px;font-variant-numeric:tabular-nums}
 .node:hover{border-color:var(--ink3)}
 .node.hub{box-shadow:inset 0 0 0 1px rgba(47,109,246,.25)}
+
+/* Панель — самостоятельный остров отрисовки. Страница высотой ~33000px,
+   и без изоляции гашение или фильтрация внутри одной панели заставляют
+   браузер перепроверять раскладку и перекрашивать всё полотно. С
+   containment панели вне экрана не перекрашиваются вовсе, а перерасчёт
+   внутренней раскладки не выходит за границы панели.
+   Свойства безопасны: у .pan уже есть overflow:hidden (то же отсечение)
+   и position:relative + z-index (тот же контекст наложения), геометрия
+   и getBoundingClientRect не меняются — линии связей рисуются как прежде.
+   Отдельным правилом, а не внутри .pan{...}: там своя зона правок.
+   content-visibility:auto здесь НЕ годится — она отключает раскладку
+   невидимых панелей, и якоря линий (getBoundingClientRect, offsetHeight)
+   поехали бы. */
+.pan{contain:layout paint}
 
 body.focus .node{opacity:.16}
 body.focus .pan>h2{opacity:.5}
@@ -286,7 +306,15 @@ for (const [a, b, m] of D.edges) {
   usedBy[b].push(a);
 }
 const degOf = i => deps[i].length + mov[i].length + usedBy[i].length;
-const outOf = i => deps[i].concat(mov[i]);
+// Исходящие связи (ссылки + движения) склеиваем один раз при загрузке.
+// outOf зовётся в подсветке и в отрисовке линий, то есть на каждое
+// движение мыши, а concat каждый раз лепил новый массив: на хабе вроде
+// «Партнеров» это 213 элементов мусора на кадр. Когда движений нет,
+// переиспользуем сам deps[i] — копия не нужна.
+// Массивы out[i] только читаются, менять их нельзя: они могут быть
+// тем же объектом, что и deps[i].
+const out = deps.map((d, i) => (mov[i].length ? d.concat(mov[i]) : d));
+const outOf = i => out[i];
 
 const nm = i => D.nodes[i][2];
 const lbl = i => D.nodes[i][3] || D.nodes[i][2];
@@ -375,10 +403,19 @@ const HUB = new Set();
   sorted.slice(0, Math.ceil(N * 0.03)).forEach(i => HUB.add(i));
 }
 
+// Принадлежность плашки к группе типов и к панели считаем один раз, при
+// построении. Раньше applyFilter выяснял её заново на каждый ввод символа
+// через querySelector(".node:not(.miss)") по каждой панели и группе —
+// повторный обход поддерева поверх и без того полного прохода по узлам.
+const grpEls = [];                    // .grp по индексу группы
+const grpOf = new Int32Array(N);      // плашка -> индекс группы
+const panOf = new Int32Array(N);      // плашка -> индекс панели в panels_
+
 const order = new Map(D.typeOrder.map((k, i) => [k, i]));
 SB.forEach((s, si) => {
   const list = bySub[si];
   if (!list.length) return;
+  const pi = panels_.length;          // панель встанет в конец panels_
   const pan = document.createElement("section");
   pan.className = "pan";
   pan.dataset.sub = si;
@@ -407,8 +444,19 @@ SB.forEach((s, si) => {
     wrap.innerHTML = "<h3>" + esc(TP[k][2]) + "</h3>";
     const box = document.createElement("div");
     box.className = "nodes";
-    groups.get(k).sort((a, b) => lbl(a).localeCompare(lbl(b), "ru"))
-      .forEach(i => box.appendChild(mkNode(i)));
+    const gi = grpEls.length;
+    grpEls.push(wrap);
+    // Плашки группы собираются одной строкой и парсятся одним innerHTML.
+    // Было: отдельный innerHTML на каждую из 3276 плашек плюс три записи
+    // в dataset — 3276 разборов HTML вместо ~230.
+    const ids = groups.get(k).sort((a, b) => lbl(a).localeCompare(lbl(b), "ru"));
+    box.innerHTML = ids.map(nodeHTML).join("");
+    for (let t = 0; t < ids.length; t++) {
+      const i = ids[t];
+      el[i] = box.children[t];
+      grpOf[i] = gi;
+      panOf[i] = pi;
+    }
     wrap.appendChild(box);
     pan.appendChild(wrap);
   }
@@ -472,23 +520,26 @@ function layoutColumns() {
   }
 }
 
-function panels() { return panels_.map(p => p.el); }
+// Список панелей неизменен после сборки, а syncFoldButton и applyFilter
+// зовут panels() на каждый ввод символа — пересобирать map() незачем.
+const panEls = panels_.map(p => p.el);
+function panels() { return panEls; }
 
-function mkNode(i) {
-  const b = document.createElement("button");
-  b.className = "node" + (HUB.has(i) ? " hub" : "");
-  b.dataset.id = i;
-  b.dataset.sub = subIdx(i);
-  b.dataset.type = kindIdx(i);
-  b.innerHTML = '<span class="tag" style="background:' + TP[kindIdx(i)][3] + '">' +
-                esc(TP[kindIdx(i)][1]) + "</span>" +
-                '<span class="lbl">' + esc(lbl(i)) + "</span>" +
-                '<span class="deg">' + degOf(i) + "</span>";
-  b.onmouseenter = () => { if (state.pinned === null) focusOn(i); };
-  b.onmouseleave = () => { if (state.pinned === null) focusOn(null); };
-  b.onclick = e => { e.stopPropagation(); pin(i); };
-  el[i] = b;
-  return b;
+/** Разметка одной плашки. Строкой, а не через createElement: группа
+ *  собирается одним innerHTML (см. цикл выше).
+ *
+ *  Обработчиков на плашке нет — наведение и клик ловит делегирование на
+ *  #cols. Прежние три обработчика на узел давали почти 10 000 замыканий,
+ *  каждое со ссылкой на i: это и память, и время сборки карты.
+ *  data-sub / data-type убраны: их никто не читал, а это 6552 лишних
+ *  атрибута в документе.
+ */
+function nodeHTML(i) {
+  const t = TP[kindIdx(i)];
+  return '<button class="node' + (HUB.has(i) ? " hub" : "") + '" data-id="' + i + '">' +
+         '<span class="tag" style="background:' + t[3] + '">' + esc(t[1]) + "</span>" +
+         '<span class="lbl">' + esc(lbl(i)) + "</span>" +
+         '<span class="deg">' + degOf(i) + "</span></button>";
 }
 
 /* ---------- подсветка ---------- */
@@ -496,14 +547,23 @@ const svg = document.getElementById("links");
 const board = document.getElementById("board");
 const finfo = document.getElementById("focusinfo");
 
+// Индексы плашек, на которых сейчас висят классы подсветки. Раньше их
+// искали заново через document.querySelectorAll(".node.is-focus,…") —
+// обход всех 3276 плашек ради снятия классов с десятка. Помним сами.
+const marked = [];
+
 function focusOn(i) {
+  cancelHover();               // явная смена фокуса отменяет отложенную
   // Закреплённый выбор снимается только явно (повторный клик, Esc, крестик,
   // клик по фону). Уход курсора его не трогает, иначе карточка и подсветка
   // разъезжаются.
   if (i === null && state.pinned !== null) return;
   state.hover = i;
-  document.querySelectorAll(".node.is-focus,.node.is-uses,.node.is-usedby")
-    .forEach(n => n.classList.remove("is-focus", "is-uses", "is-usedby"));
+  for (const j of marked) {
+    const b = el[j];
+    if (b) b.classList.remove("is-focus", "is-uses", "is-usedby");
+  }
+  marked.length = 0;
   if (i === null) {
     document.body.classList.remove("focus");
     clearLines();
@@ -511,14 +571,67 @@ function focusOn(i) {
     return;
   }
   document.body.classList.add("focus");
-  if (el[i]) el[i].classList.add("is-focus");
-  outOf(i).forEach(d => el[d] && el[d].classList.add("is-uses"));
-  usedBy[i].forEach(u => el[u] && el[u].classList.add("is-usedby"));
+  if (el[i]) { el[i].classList.add("is-focus"); marked.push(i); }
+  outOf(i).forEach(d => { if (el[d]) { el[d].classList.add("is-uses"); marked.push(d); } });
+  usedBy[i].forEach(u => { if (el[u]) { el[u].classList.add("is-usedby"); marked.push(u); } });
   const m = mov[i].length ? ", движения в " + mov[i].length : "";
   finfo.textContent = lbl(i) + " — ссылается на " + deps[i].length +
                       m + ", используется в " + usedBy[i].length;
   drawLines(i);
 }
+
+/* ---------- наведение: делегирование + сглаживание ---------- */
+
+/** Индекс плашки под целью события или null. */
+function nodeAt(t) {
+  const b = t && t.nodeType === 1 ? t.closest(".node") : null;
+  return b ? +b.dataset.id : null;
+}
+
+/* Гашение включается классом body.focus, а это правило `body.focus .node`
+   по всем 3276 плашкам — пересчёт стиля всего полотна. Пока курсор идёт
+   по плашкам, класс держится и меняются только несколько подсветок; беда
+   в зазорах между плашками: mouseout гасил карту, следующий mouseenter
+   зажигал заново — два полных пересчёта на каждые 4px пути курсора.
+   Поэтому наведение применяем раз в кадр, а СНЯТИЕ откладываем на GRACE.
+   Отклик не страдает: подсветка появляется в ближайшем кадре, задержка
+   есть только у исчезновения. */
+const GRACE = 90;
+let hoverRaf = 0, hoverWant = null, blurTimer = 0;
+
+function cancelHover() {
+  if (hoverRaf) { cancelAnimationFrame(hoverRaf); hoverRaf = 0; }
+  if (blurTimer) { clearTimeout(blurTimer); blurTimer = 0; }
+}
+
+function hoverNode(i) {
+  if (state.pinned !== null) return;   // закреплённый выбор наведением не сбить
+  if (blurTimer) { clearTimeout(blurTimer); blurTimer = 0; }
+  if (i === state.hover && !hoverRaf) return;   // курсор всё в той же плашке
+  hoverWant = i;
+  if (hoverRaf) return;                // в этом кадре вызов уже запланирован
+  hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; focusOn(hoverWant); });
+}
+
+function hoverOut() {
+  if (state.pinned !== null || blurTimer) return;
+  if (state.hover === null && !hoverRaf) return;
+  blurTimer = setTimeout(() => { blurTimer = 0; focusOn(null); }, GRACE);
+}
+
+// Три обработчика на контейнер вместо трёх на каждую из 3276 плашек.
+cols.addEventListener("mouseover", e => {
+  const i = nodeAt(e.target);
+  if (i === null) hoverOut(); else hoverNode(i);
+});
+cols.addEventListener("mouseleave", hoverOut);
+cols.addEventListener("click", e => {
+  const i = nodeAt(e.target);
+  // Клик мимо плашки не глушим: он должен дойти до документа и снять выбор.
+  if (i === null) return;
+  e.stopPropagation();
+  pin(i);
+});
 
 function pin(i) {
   if (state.pinned === i) { state.pinned = null; focusOn(null); closeDetail(); return; }
@@ -852,8 +965,11 @@ function dt(term, desc) { return "<dt>" + term + "</dt><dd>" + desc + "</dd>"; }
 const foldBtn = document.getElementById("t-fold");
 
 function syncFoldButton() {
+  // Считаем счётчиком, а не filter(): функция зовётся из applyFilter,
+  // то есть на каждый ввод символа, а промежуточный массив здесь не нужен.
   const all = panels();
-  const open = all.filter(p => !p.classList.contains("collapsed")).length;
+  let open = 0;
+  for (const p of all) if (!p.classList.contains("collapsed")) open++;
   foldBtn.textContent = open ? "Свернуть все" : "Развернуть все";
   foldBtn.classList.toggle("on", open === 0);
 }
@@ -882,6 +998,20 @@ function reveal(i) {
 /* ---------- фильтры и поиск ---------- */
 const q = document.getElementById("q");
 const qclr = document.getElementById("qclr");
+const sObj = document.getElementById("s-obj");
+
+// Подписи для поиска складываем один раз, в нижнем регистре. Раньше на
+// каждый введённый символ карта прогоняла 2 x 3276 вызовов toLowerCase,
+// то есть заново создавала 6552 строки.
+const lcLbl = new Array(N), lcNm = new Array(N);
+for (let i = 0; i < N; i++) { lcLbl[i] = lbl(i).toLowerCase(); lcNm[i] = nm(i).toLowerCase(); }
+
+// Текущее состояние классов плашек. DOM трогаем, только когда состояние
+// реально меняется: при наборе в поиске подавляющее большинство плашек
+// остаётся как было, а classList.toggle — это инвалидация стиля, даже
+// когда класс уже стоит (или уже снят).
+const missOn = new Uint8Array(N), hitOn = new Uint8Array(N);
+const grpVis = new Int32Array(grpEls.length), panVis = new Int32Array(panEls.length);
 
 function applyFilter() {
   const term = q.value.trim().toLowerCase();
@@ -889,6 +1019,7 @@ function applyFilter() {
   const anySub = state.selSub.size > 0, anyType = state.selType.size > 0;
   const filtering = term || anySub || anyType;
   document.body.classList.toggle("filtered", !!filtering);
+  grpVis.fill(0); panVis.fill(0);
   let shown = 0;
   for (let i = 0; i < N; i++) {
     const b = el[i];
@@ -896,28 +1027,40 @@ function applyFilter() {
     const ok =
       (!anySub || state.selSub.has(subIdx(i))) &&
       (!anyType || state.selType.has(kindIdx(i))) &&
-      (!term || lbl(i).toLowerCase().includes(term) || nm(i).toLowerCase().includes(term));
-    b.classList.toggle("miss", !ok);
-    b.classList.toggle("hit", !!term && ok);
-    if (ok) shown++;
+      (!term || lcLbl[i].includes(term) || lcNm[i].includes(term));
+    const miss = ok ? 0 : 1, hit = (term && ok) ? 1 : 0;
+    if (missOn[i] !== miss) { missOn[i] = miss; b.classList.toggle("miss", !ok); }
+    if (hitOn[i] !== hit) { hitOn[i] = hit; b.classList.toggle("hit", !!hit); }
+    // Видимость групп и панелей копим в том же проходе: принадлежность
+    // плашки известна с построения (grpOf / panOf).
+    if (ok) { shown++; grpVis[grpOf[i]]++; panVis[panOf[i]]++; }
   }
   // Заголовок типа без единого видимого объекта — визуальный мусор,
-  // панель целиком без объектов тем более.
-  document.querySelectorAll(".grp").forEach(g => {
-    g.classList.toggle("empty", !g.querySelector(".node:not(.miss)"));
-  });
-  document.querySelectorAll(".pan").forEach(p => {
-    const has = !!p.querySelector(".node:not(.miss)");
+  // панель целиком без объектов тем более. Считаем по накопленным
+  // счётчикам: прежние querySelector(".node:not(.miss)") на каждую из
+  // ~230 групп и 27 панелей заново обходили поддеревья, уже пройденные
+  // циклом выше.
+  for (let gi = 0; gi < grpEls.length; gi++) {
+    grpEls[gi].classList.toggle("empty", !grpVis[gi]);
+  }
+  for (let pi = 0; pi < panEls.length; pi++) {
+    const p = panEls[pi], has = panVis[pi] > 0;
     p.classList.toggle("empty", !has);
     // Найденное в свёрнутой панели осталось бы невидимым.
     if (filtering && has) p.classList.remove("collapsed");
-  });
+  }
   syncFoldButton();
-  document.getElementById("s-obj").textContent = filtering ? shown + " / " + N : N;
+  sObj.textContent = filtering ? shown + " / " + N : N;
   if (state.hover !== null) drawLines(state.hover);
 }
 
-q.addEventListener("input", applyFilter);
+// Ввод приходит пачками (удержание клавиши, вставка, автозамена): полный
+// пересчёт фильтра делаем раз в кадр, а не на каждое событие.
+let filterRaf = 0;
+q.addEventListener("input", () => {
+  if (filterRaf) return;
+  filterRaf = requestAnimationFrame(() => { filterRaf = 0; applyFilter(); });
+});
 qclr.onclick = () => { q.value = ""; applyFilter(); q.focus(); };
 document.getElementById("t-all").onclick = () => {
   state.selSub.clear(); state.selType.clear(); q.value = "";
