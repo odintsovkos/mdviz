@@ -781,9 +781,10 @@ function runDraw() {
   if (i !== NODRAW && i !== null && i !== undefined) drawLinesNow(i);
 }
 
-/* Плашка -> её панель. Связь структурная и не меняется никогда, а closest()
-   для каждой из 213 целей хаба — 213 обходов дерева вверх на каждый кадр. */
-const panOf = new Array(N);
+/* Плашка -> её панель (DOM-элемент). Связь структурная и не меняется никогда,
+   а closest() для каждой из 213 целей хаба — 213 обходов дерева вверх на кадр.
+   Имя отличается от panOf в фильтрации: там индекс панели, здесь сам узел. */
+const panElOf = new Array(N);
 
 /** Куда физически вести линию: к самой плашке, а если её панель свёрнута —
  *  к заголовку панели. Возвращает null, если объект не виден вообще. */
@@ -791,8 +792,8 @@ function anchorEl(j) {
   const b = el[j];
   if (!b) return null;
   if (b.offsetParent !== null) return b;
-  let pan = panOf[j];
-  if (pan === undefined) pan = panOf[j] = b.closest(".pan");
+  let pan = panElOf[j];
+  if (pan === undefined) pan = panElOf[j] = b.closest(".pan");
   if (!pan || pan.offsetParent === null) return null;
   return pan.querySelector("h2");
 }
