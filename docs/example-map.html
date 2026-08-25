@@ -293,7 +293,7 @@ kbd{background:#eef0f4;border:1px solid var(--line2);border-bottom-width:2px;bor
 
 <div id="detail"><button class="close" id="dclose">✕</button></div>
 
-<script type="application/json" id="data">{"nodes":[[0,1,"Контрагенты"],[0,1,"Склады"],[1,1,"ЗаказКлиента","Заказ клиента"],[1,0,"ПоступлениеТоваров","Поступление товаров"],[1,0,"РеализацияТоваров","Реализация товаров \"розница\""],[1,0,"УстановкаЦен"],[2,0,"ВзаиморасчётыСКонтрагентами"],[2,0,"ТоварыНаСкладах","Товары на складах"],[3,0,"ЦеныНоменклатуры","Цены номенклатуры"],[4,0,"НетВВыгрузке","AccumulationRegister.НетВВыгрузке"]],"ref":[2,0,2,1,3,0],"mov":[3,7,3,6,3,8,4,7,4,9],"types":[["Catalog","Спр","Справочник","#6b7cff"],["Document","Док","Документ","#d64545"],["AccumulationRegister","РН","Регистр накопления","#16a34a"],["InformationRegister","РС","Регистр сведений","#0ea5e9"],["?","?","Не найден в выгрузке","#a33"]],"subs":[["","Вне подсистем"],["Продажи","Продажи"]],"typeOrder":["Catalog","Document","DocumentJournal","AccumulationRegister","InformationRegister","AccountingRegister","CalculationRegister","ChartOfCharacteristicTypes","ChartOfAccounts","ChartOfCalculationTypes","BusinessProcess","Task","DataProcessor","Report","ExchangePlan","Enum","?"],"cfg":"ДемоКонфигурация","root":"tests\\fixtures\\sample_dump","at":"2026-08-25T08:51:39+00:00"}</script>
+<script type="application/json" id="data">{"nodes":[[0,1,"Контрагенты"],[0,1,"Склады"],[1,1,"ЗаказКлиента","Заказ клиента"],[1,0,"ПоступлениеТоваров","Поступление товаров"],[1,0,"РеализацияТоваров","Реализация товаров \"розница\""],[1,0,"УстановкаЦен"],[2,0,"ВзаиморасчётыСКонтрагентами"],[2,0,"ТоварыНаСкладах","Товары на складах"],[3,0,"ЦеныНоменклатуры","Цены номенклатуры"],[4,0,"НетВВыгрузке","AccumulationRegister.НетВВыгрузке"]],"ref":[2,0,2,1,3,0],"mov":[3,7,3,6,3,8,4,7,4,9],"types":[["Catalog","Спр","Справочник","#6b7cff"],["Document","Док","Документ","#d64545"],["AccumulationRegister","РН","Регистр накопления","#16a34a"],["InformationRegister","РС","Регистр сведений","#0ea5e9"],["?","?","Не найден в выгрузке","#a33"]],"subs":[["","Вне подсистем"],["Продажи","Продажи"]],"typeOrder":["Catalog","Document","DocumentJournal","AccumulationRegister","InformationRegister","AccountingRegister","CalculationRegister","ChartOfCharacteristicTypes","ChartOfAccounts","ChartOfCalculationTypes","BusinessProcess","Task","DataProcessor","Report","ExchangePlan","Enum","?"],"cfg":"ДемоКонфигурация","root":"tests\\fixtures\\sample_dump","at":"2026-08-25T10:22:13+00:00"}</script>
 <script>
 (function () {
 "use strict";
@@ -664,7 +664,6 @@ const finfo = document.getElementById("focusinfo");
 const marked = [];
 
 function focusOn(i) {
-  cancelHover();               // явная смена фокуса отменяет отложенную
   // Закреплённый выбор снимается только явно (повторный клик, Esc, крестик,
   // клик по фону). Уход курсора его не трогает, иначе карточка и подсветка
   // разъезжаются.
@@ -691,54 +690,18 @@ function focusOn(i) {
   drawLines(i);
 }
 
-/* ---------- наведение: делегирование + сглаживание ---------- */
+/* ---------- выбор объекта ---------- */
 
-/** Индекс плашки под целью события или null. */
-function nodeAt(t) {
-  const b = t && t.nodeType === 1 ? t.closest(".node") : null;
-  return b ? +b.dataset.id : null;
-}
-
-/* Гашение включается классом body.focus, а это правило `body.focus .node`
-   по всем 3276 плашкам — пересчёт стиля всего полотна. Пока курсор идёт
-   по плашкам, класс держится и меняются только несколько подсветок; беда
-   в зазорах между плашками: mouseout гасил карту, следующий mouseenter
-   зажигал заново — два полных пересчёта на каждые 4px пути курсора.
-   Поэтому наведение применяем раз в кадр, а СНЯТИЕ откладываем на GRACE.
-   Отклик не страдает: подсветка появляется в ближайшем кадре, задержка
-   есть только у исчезновения. */
-const GRACE = 90;
-let hoverRaf = 0, hoverWant = null, blurTimer = 0;
-
-function cancelHover() {
-  if (hoverRaf) { cancelAnimationFrame(hoverRaf); hoverRaf = 0; }
-  if (blurTimer) { clearTimeout(blurTimer); blurTimer = 0; }
-}
-
-function hoverNode(i) {
-  if (state.pinned !== null) return;   // закреплённый выбор наведением не сбить
-  if (blurTimer) { clearTimeout(blurTimer); blurTimer = 0; }
-  if (i === state.hover && !hoverRaf) return;   // курсор всё в той же плашке
-  hoverWant = i;
-  if (hoverRaf) return;                // в этом кадре вызов уже запланирован
-  hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; focusOn(hoverWant); });
-}
-
-function hoverOut() {
-  if (state.pinned !== null || blurTimer) return;
-  if (state.hover === null && !hoverRaf) return;
-  blurTimer = setTimeout(() => { blurTimer = 0; focusOn(null); }, GRACE);
-}
-
-// Обработчики на контейнер вместо трёх на каждую из 3276 плашек.
-// Клик обрабатывается выше, вместе со сворачиванием панели по заголовку:
-// два обработчика клика на одном элементе stopPropagation не разводит,
-// они срабатывали оба и выбор тут же снимался повторным pin().
-cols.addEventListener("mouseover", e => {
-  const i = nodeAt(e.target);
-  if (i === null) hoverOut(); else hoverNode(i);
-});
-cols.addEventListener("mouseleave", hoverOut);
+/* Подсветка связей включается только кликом.
+ *
+ * Раньше она шла и по наведению, но при поиске объекта глазами курсор
+ * пересекает десятки плашек, и карта мигала на каждой: гашение остальных —
+ * это класс body.focus, то есть пересчёт стиля всех 3276 плашек, плюс
+ * перестроение линий. Искать в такой ряби неудобно.
+ *
+ * Обратная связь на наведении осталась, но чисто на CSS и только у самой
+ * плашки: правило .node:hover меняет ей рамку. Остальная карта не шелохнётся.
+ */
 
 function pin(i) {
   if (state.pinned === i) { state.pinned = null; focusOn(null); closeDetail(); return; }
@@ -1116,7 +1079,7 @@ function helpBody() {
 
   return [
     block("Как читать связи", [
-      '<p>Наведите курсор на объект — карта гаснет, кроме него и всего, ' +
+      '<p>Щёлкните по объекту — карта гаснет, кроме него и всего, ' +
       "с чем он связан:</p>",
       "<dl>" +
       dt('<span class="sw" style="background:' + C_USES + '"></span>Голубой',
@@ -1151,8 +1114,8 @@ function helpBody() {
 
     block("Управление", [
       "<dl>" +
-      dt("Наведение", "подсветить связи объекта") +
-      dt("Клик", "закрепить выбор и открыть карточку") +
+      dt("Клик по объекту", "показать его связи и открыть карточку") +
+      dt("Повторный клик", "снять выбор") +
       dt("Клик в карточке", "перейти к связанному объекту; панель раскроется сама") +
       dt("Клик по фону", "снять выбор") +
       dt("<kbd>Esc</kbd>", "снять выбор, закрыть карточку и справку") +

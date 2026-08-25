@@ -259,15 +259,22 @@ def test_header_and_footer_squeeze_with_the_board(map_graph):
     assert "body.squeezed #board{padding-right:calc(var(--panel-w) + 38px)}" in text
 
 
-def test_single_delegated_click_handler(map_graph):
-    """Два обработчика клика на одном контейнере stopPropagation не разводит.
+def test_selection_is_click_only(map_graph):
+    """Связи показываются по клику и только по нему.
 
-    При слиянии правок два обработчика оказались навешены разом: первый
-    закреплял выбор, второй тут же снимал его повторным pin().
+    По наведению карта мигала на каждой плашке под курсором: гашение
+    остальных — это класс на body, то есть пересчёт стиля всех 3276 плашек,
+    плюс перестроение линий. Искать объект глазами в такой ряби невозможно.
+
+    Заодно клик обязан быть ровно один: при слиянии правок обработчиков
+    оказалось два, они срабатывали оба и выбор тут же снимался повторным pin().
     """
     text = render(map_graph, "html")
     assert text.count('cols.addEventListener("click"') == 1
-    assert text.count('cols.addEventListener("mouseover"') == 1
+    assert 'cols.addEventListener("mouseover"' not in text, "подсветка вернулась на наведение"
+    assert 'cols.addEventListener("mouseenter"' not in text
+    # Обратная связь на наведении остаётся, но чисто на CSS и только у плашки.
+    assert ".node:hover{border-color:var(--ink3)}" in text
 
 
 def test_filter_tables_declared_outside_build_block(map_graph):

@@ -704,7 +704,6 @@ const finfo = document.getElementById("focusinfo");
 const marked = [];
 
 function focusOn(i) {
-  cancelHover();               // явная смена фокуса отменяет отложенную
   // Закреплённый выбор снимается только явно (повторный клик, Esc, крестик,
   // клик по фону). Уход курсора его не трогает, иначе карточка и подсветка
   // разъезжаются.
@@ -731,54 +730,18 @@ function focusOn(i) {
   drawLines(i);
 }
 
-/* ---------- наведение: делегирование + сглаживание ---------- */
+/* ---------- выбор объекта ---------- */
 
-/** Индекс плашки под целью события или null. */
-function nodeAt(t) {
-  const b = t && t.nodeType === 1 ? t.closest(".node") : null;
-  return b ? +b.dataset.id : null;
-}
-
-/* Гашение включается классом body.focus, а это правило `body.focus .node`
-   по всем 3276 плашкам — пересчёт стиля всего полотна. Пока курсор идёт
-   по плашкам, класс держится и меняются только несколько подсветок; беда
-   в зазорах между плашками: mouseout гасил карту, следующий mouseenter
-   зажигал заново — два полных пересчёта на каждые 4px пути курсора.
-   Поэтому наведение применяем раз в кадр, а СНЯТИЕ откладываем на GRACE.
-   Отклик не страдает: подсветка появляется в ближайшем кадре, задержка
-   есть только у исчезновения. */
-const GRACE = 90;
-let hoverRaf = 0, hoverWant = null, blurTimer = 0;
-
-function cancelHover() {
-  if (hoverRaf) { cancelAnimationFrame(hoverRaf); hoverRaf = 0; }
-  if (blurTimer) { clearTimeout(blurTimer); blurTimer = 0; }
-}
-
-function hoverNode(i) {
-  if (state.pinned !== null) return;   // закреплённый выбор наведением не сбить
-  if (blurTimer) { clearTimeout(blurTimer); blurTimer = 0; }
-  if (i === state.hover && !hoverRaf) return;   // курсор всё в той же плашке
-  hoverWant = i;
-  if (hoverRaf) return;                // в этом кадре вызов уже запланирован
-  hoverRaf = requestAnimationFrame(() => { hoverRaf = 0; focusOn(hoverWant); });
-}
-
-function hoverOut() {
-  if (state.pinned !== null || blurTimer) return;
-  if (state.hover === null && !hoverRaf) return;
-  blurTimer = setTimeout(() => { blurTimer = 0; focusOn(null); }, GRACE);
-}
-
-// Обработчики на контейнер вместо трёх на каждую из 3276 плашек.
-// Клик обрабатывается выше, вместе со сворачиванием панели по заголовку:
-// два обработчика клика на одном элементе stopPropagation не разводит,
-// они срабатывали оба и выбор тут же снимался повторным pin().
-cols.addEventListener("mouseover", e => {
-  const i = nodeAt(e.target);
-  if (i === null) hoverOut(); else hoverNode(i);
-});
-cols.addEventListener("mouseleave", hoverOut);
+/* Подсветка связей включается только кликом.
+ *
+ * Раньше она шла и по наведению, но при поиске объекта глазами курсор
+ * пересекает десятки плашек, и карта мигала на каждой: гашение остальных —
+ * это класс body.focus, то есть пересчёт стиля всех 3276 плашек, плюс
+ * перестроение линий. Искать в такой ряби неудобно.
+ *
+ * Обратная связь на наведении осталась, но чисто на CSS и только у самой
+ * плашки: правило .node:hover меняет ей рамку. Остальная карта не шелохнётся.
+ */
 
 function pin(i) {
   if (state.pinned === i) { state.pinned = null; focusOn(null); closeDetail(); return; }
@@ -1156,7 +1119,7 @@ function helpBody() {
 
   return [
     block("Как читать связи", [
-      '<p>Наведите курсор на объект — карта гаснет, кроме него и всего, ' +
+      '<p>Щёлкните по объекту — карта гаснет, кроме него и всего, ' +
       "с чем он связан:</p>",
       "<dl>" +
       dt('<span class="sw" style="background:' + C_USES + '"></span>Голубой',
@@ -1191,8 +1154,8 @@ function helpBody() {
 
     block("Управление", [
       "<dl>" +
-      dt("Наведение", "подсветить связи объекта") +
-      dt("Клик", "закрепить выбор и открыть карточку") +
+      dt("Клик по объекту", "показать его связи и открыть карточку") +
+      dt("Повторный клик", "снять выбор") +
       dt("Клик в карточке", "перейти к связанному объекту; панель раскроется сама") +
       dt("Клик по фону", "снять выбор") +
       dt("<kbd>Esc</kbd>", "снять выбор, закрыть карточку и справку") +
