@@ -6,6 +6,7 @@ import json
 import shutil
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -174,3 +175,45 @@ def test_build_and_serve_map(server: str, dump: Path):
     body = urllib.request.urlopen(server + "/map").read().decode("utf-8")
     assert body.startswith("<!doctype html>")
     assert "flex" in body    # это карта, а не страница запуска
+
+
+def test_quit_endpoint_is_gone(server: str):
+    """Эндпоинт остановки сервера никто не вызывал, а POST принимал от кого
+    угодно: любая открытая в браузере страница могла погасить сервер."""
+    req = urllib.request.Request(server + "/quit", data=b"{}", method="POST")
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        urllib.request.urlopen(req)
+    assert exc.value.code == 404
+
+
+def test_foreign_folder_does_not_get_a_map(tmp_path: Path):
+    """Указали не ту папку — должна быть ошибка, а не «Готово: 0 объектов».
+
+    Раньше утилита молча клала mdviz-map.html в произвольную папку
+    и рапортовала об успехе.
+    """
+    (tmp_path / "Просто документы").mkdir()
+    serve.build(tmp_path)
+
+    job = serve.read_job()
+    assert job["phase"] == "error"
+    assert "не выгрузка конфигурации" in job["error"]
+    assert not cache.map_path(tmp_path).exists(), "файл карты создан в чужой папке"
+    assert not cache.manifest_path(tmp_path).exists()
+
+
+def test_build_reports_to_console(dump: Path, capsys):
+    """Консоль — единственное место, где видно результат, если браузер закрыт."""
+    serve.build(dump)
+    out = capsys.readouterr().out
+    assert "Выгрузка:" in out
+    assert "Карта:" in out
+    assert str(cache.map_path(dump)) in out
+
+
+def test_banner_explains_the_window(capsys):
+    serve.banner("http://127.0.0.1:1234/")
+    out = capsys.readouterr().out
+    assert "локальный веб-сервер" in out
+    assert "можно закрыть" in out
+    assert "mdviz-map.html" in out

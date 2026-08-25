@@ -15,11 +15,12 @@ import socket
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from datetime import datetime
 from pathlib import Path
 
 from . import __version__
 from .cache import is_fresh, map_path, write_manifest
-from .errors import MdvizError, reset_warnings, warning_count
+from .errors import DumpNotFoundError, MdvizError, reset_warnings, warning_count
 from .kinds import MAP_DIRS
 from .renderers import render
 from .resolver import build_graph
@@ -49,6 +50,15 @@ def read_job() -> dict:
         return dict(JOB)
 
 
+def say(text: str) -> None:
+    """Строка в консоль с отметкой времени.
+
+    Консоль — единственное место, где видно, что происходит, если браузер
+    закрыли или страница не открылась.
+    """
+    print(f"  [{datetime.now():%H:%M:%S}] {text}", flush=True)
+
+
 def build(root: Path, force: bool = False) -> None:
     """Собрать карту для выгрузки. Выполняется в отдельном потоке."""
     try:
@@ -56,6 +66,7 @@ def build(root: Path, force: bool = False) -> None:
         set_job(phase="building", pct=1, text="Проверка выгрузки",
                 root=str(root), error="", cached=False, stats={})
 
+        say(f"Выгрузка: {root}")
         fresh, digest, manifest = is_fresh(root, MAP_DIRS)
         if fresh and not force:
             set_job(
@@ -64,6 +75,8 @@ def build(root: Path, force: bool = False) -> None:
                        "subsystems": manifest.subsystems,
                        "generated_at": manifest.generated_at},
             )
+            say("Выгрузка не менялась — открываю готовую карту")
+            say(f"Карта: {map_path(root)}")
             return
 
         def progress(text: str, done: float) -> None:
@@ -71,6 +84,18 @@ def build(root: Path, force: bool = False) -> None:
 
         graph = build_graph(root, MAP_DIRS, subsystems=True, progress=progress)
 
+        # Пустой граф означает, что папку выбрали не ту: в выгрузке
+        # конфигурации объекты есть всегда. Молча положить туда файл карты —
+        # худшее, что можно сделать: пользователь получит «Готово» и мусор
+        # в случайной папке.
+        if not graph.nodes:
+            raise DumpNotFoundError(
+                f"в папке не найдено ни одного объекта метаданных: {root}. "
+                "Похоже, это не выгрузка конфигурации. Нужна папка, в которой "
+                "лежат Configuration.xml и каталоги вида Documents, Catalogs."
+            )
+
+        say("Разбор завершён, отрисовываю карту")
         set_job(text="Отрисовка карты", pct=95)
         html = render(graph, "html")
         map_path(root).write_text(html, encoding="utf-8")
@@ -82,10 +107,17 @@ def build(root: Path, force: bool = False) -> None:
             stats={"nodes": len(graph.nodes), "edges": len(graph.edges),
                    "subsystems": subs, "warnings": warning_count()},
         )
+        say(f"Готово: {len(graph.nodes)} объектов, {len(graph.edges)} связей, "
+            f"{subs} подсистем")
+        if warning_count():
+            say(f"Предупреждений при разборе: {warning_count()} (см. выше)")
+        say(f"Карта: {map_path(root)}")
     except MdvizError as exc:
         set_job(phase="error", error=str(exc), text="", pct=0)
+        say(f"Ошибка: {exc}")
     except Exception as exc:  # noqa: BLE001 — в браузер лучше текст, чем пустая страница
         set_job(phase="error", error=f"{type(exc).__name__}: {exc}", text="", pct=0)
+        say(f"Сбой: {type(exc).__name__}: {exc}")
 
 
 def pick_folder() -> str:
@@ -141,9 +173,6 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"path": pick_folder()})
         elif self.path == "/build":
             self._start_build(payload)
-        elif self.path == "/quit":
-            self._json({"ok": True})
-            threading.Thread(target=self.server.shutdown, daemon=True).start()
         else:
             self.send_error(404)
 
@@ -184,6 +213,33 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+def banner(url: str) -> None:
+    """Объяснение при старте.
+
+    Раньше здесь было «Закройте это окно, когда закончите» — из чего
+    непонятно ни зачем окно нужно, ни когда «закончите» наступает.
+    """
+    print(f"""
+  mdviz {__version__} — карта объектов конфигурации 1С
+
+  Это окно — локальный веб-сервер. Он нужен, чтобы показать страницу
+  выбора папки, ход сборки и саму карту:
+
+      {url}
+
+  Готовая карта сохраняется рядом с выгрузкой файлом mdviz-map.html.
+  Она самодостаточна и к серверу не обращается, поэтому:
+
+    * окно можно закрыть, как только карта открылась в браузере —
+      вкладка продолжит работать;
+    * в следующий раз карту можно открыть двойным кликом по файлу,
+      не запуская start.bat. Он нужен, только если выгрузка изменилась
+      и карту надо пересобрать.
+
+  Остановить сервер: закройте это окно или нажмите Ctrl+C.
+""", flush=True)
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind((HOST, 0))
@@ -210,9 +266,7 @@ def main(argv: list[str] | None = None) -> int:
         # Путь передали сразу — начинаем сборку, не дожидаясь браузера.
         threading.Thread(target=build, args=(Path(args.dump),), daemon=True).start()
 
-    print(f"mdviz {__version__}")
-    print(f"Открыто: {url}")
-    print("Закройте это окно, когда закончите.")
+    banner(url)
     if not args.no_browser:
         threading.Timer(0.3, webbrowser.open, args=(url,)).start()
 
