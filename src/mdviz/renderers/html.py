@@ -538,13 +538,94 @@ document.addEventListener("keydown", e => {
 });
 
 /* ---------- линии ---------- */
-function clearLines() {
-  while (svg.firstChild) svg.removeChild(svg.firstChild);
-  document.querySelectorAll(".fcnt").forEach(b => b.remove());
-}
-
 const SVGNS = "http://www.w3.org/2000/svg";
 const C_USES = "#0ea5e9", C_USEDBY = "#e2872b";
+
+/* Все связи узла рисуются шестью ПОСТОЯННЫМИ <path>, а не тремя SVG-узлами на
+   каждую связь. Для хаба «Партнеры» (213 связей) это 6 элементов вместо 639:
+   число DOM-узлов больше не зависит от степени, а перерисовка сводится к
+   присваиванию атрибута d. Создание/удаление элементов — самая дорогая часть
+   работы с DOM, атрибут дешевле на порядки. */
+function layer(stroke, width, opacity) {
+  const p = document.createElementNS(SVGNS, "path");
+  p.setAttribute("fill", "none");
+  p.setAttribute("stroke", stroke);
+  p.setAttribute("stroke-width", width);
+  p.setAttribute("stroke-opacity", opacity);
+  p.setAttribute("stroke-linecap", "round");
+  svg.appendChild(p);
+  return p;
+}
+/* Порядок создания = порядок наложения. Белая подложка теперь одним нижним
+   слоем: раньше halo рисовался перед каждой линией и подрезал уже нарисованные
+   соседние. Заявленная задача halo — читаемость поверх плашек и текста —
+   сохраняется полностью, а «нарезка» соседних линий уходит. */
+const LN_HALO = layer("#fff", "3.4", ".85");
+const LN_USES = layer(C_USES, "1.4", ".8");
+const LN_USEDBY = layer(C_USEDBY, "1.4", ".8");
+/* Кружок на конце — точка того же path-слоя: "M x,y l .01 0" с круглым торцом
+   даёт круг радиуса stroke-width/2 (2.8 цветной + белая кайма до 3.3, как у
+   прежнего <circle r=2.8 stroke-width=1>). 213 <circle> сжимаются в 3 строки. */
+const DT_HALO = layer("#fff", "6.6", "1");
+const DT_USES = layer(C_USES, "5.6", "1");
+const DT_USEDBY = layer(C_USEDBY, "5.6", "1");
+const LAYERS = [LN_HALO, LN_USES, LN_USEDBY, DT_HALO, DT_USES, DT_USEDBY];
+
+/* Буферы path-данных: [0] — «ссылается на», [1] — «на него ссылаются».
+   Копим строками и отдаём в DOM одним присваиванием на слой. */
+const bufLn = ["", ""], bufDt = ["", ""];
+const badges = [];          // созданные .fcnt — чтобы снимать их без обхода документа
+let svgW = -1, svgH = -1;   // последний выставленный размер полотна
+
+/* Видимая полоса в координатах доски, с запасом. Кривая Безье целиком лежит
+   между ординатами своих концов: у всех четырёх контрольных точек y равен либо
+   a.y, либо b.y (см. curve — по горизонтали смещаются только x). Значит связь,
+   у которой ОБА конца по одну сторону от полосы, не даёт ни одного видимого
+   пикселя, и её можно не строить без потери информации. */
+let vTop = -Infinity, vBot = Infinity;
+const VMARGIN = 700;        // запас, он же порог «пора пересчитать отсечение»
+let drawnAtY = 0;           // scrollY на момент последней отрисовки
+
+/* Инвариант виден в консоли как drawLines.stats:
+   drawn + culled + folded + hidden + dup === deg, то есть каждая связь узла
+   учтена ровно одним способом. Отсечённые (culled) — связи, целиком лежащие вне
+   экрана: пользователь их и не увидел бы. Полные числа ему всё равно показывают
+   подпись фокуса и счётчики .fcnt, так что информация не теряется.
+   hdr — служебные линии к заголовкам свёрнутых панелей, они не связи, а
+   агрегаты, и в инвариант не входят. */
+const stats = { deg: 0, drawn: 0, culled: 0, folded: 0, hidden: 0, dup: 0, hdr: 0 };
+
+/* Троттлинг: scroll на странице в 33000px и mouseenter при проводке мышью над
+   картой дают десятки событий на кадр, а осмысленная отрисовка нужна одна.
+   drawLines только регистрирует заявку, реальная работа — раз в кадр, перед
+   отрисовкой браузера. Заявки схлопываются: держим последнюю. */
+const NODRAW = -1;
+let pendingDraw = NODRAW, rafId = 0;
+
+function clearLines() {
+  pendingDraw = NODRAW;                 // отменяем заявку, если она ещё висит
+  bufLn[0] = bufLn[1] = bufDt[0] = bufDt[1] = "";
+  for (const p of LAYERS) p.removeAttribute("d");
+  for (const b of badges) b.remove();
+  badges.length = 0;
+}
+
+function drawLines(i) {
+  pendingDraw = i;
+  if (!rafId) rafId = requestAnimationFrame(runDraw);
+}
+drawLines.stats = stats;
+
+function runDraw() {
+  rafId = 0;
+  const i = pendingDraw;
+  pendingDraw = NODRAW;
+  if (i !== NODRAW && i !== null && i !== undefined) drawLinesNow(i);
+}
+
+/* Плашка -> её панель. Связь структурная и не меняется никогда, а closest()
+   для каждой из 213 целей хаба — 213 обходов дерева вверх на каждый кадр. */
+const panOf = new Array(N);
 
 /** Куда физически вести линию: к самой плашке, а если её панель свёрнута —
  *  к заголовку панели. Возвращает null, если объект не виден вообще. */
@@ -552,59 +633,100 @@ function anchorEl(j) {
   const b = el[j];
   if (!b) return null;
   if (b.offsetParent !== null) return b;
-  const pan = b.closest(".pan");
+  let pan = panOf[j];
+  if (pan === undefined) pan = panOf[j] = b.closest(".pan");
   if (!pan || pan.offsetParent === null) return null;
   return pan.querySelector("h2");
 }
 
 /** Узел скрыт фильтром — это осознанное исключение пользователем,
- *  в отличие от сворачивания, которое лишь складывает панель. */
-function filteredOut(j) {
-  return document.body.classList.contains("filtered") && el[j].classList.contains("miss");
+ *  в отличие от сворачивания, которое лишь складывает панель.
+ *  filtering передаётся снаружи: читать класс body на каждую из сотен целей
+ *  незачем, за один кадр он не меняется. */
+function filteredOut(j, filtering) {
+  if (filtering === undefined) filtering = document.body.classList.contains("filtered");
+  return filtering && el[j].classList.contains("miss");
 }
 
-function drawLines(i) {
+function drawLinesNow(i) {
   clearLines();
   if (!state.lines) return;
+
+  /* --- ФАЗА ЧТЕНИЯ ---
+     Ни одной записи в DOM до самого конца функции. Раньше drawLines чередовал
+     getBoundingClientRect с appendChild, и каждое чтение после записи заставляло
+     браузер заново считать раскладку страницы в 33000px (layout thrashing).
+     Теперь единственная запись перед чтениями — clearLines выше, то есть один
+     пересчёт раскладки на всю перерисовку вместо сотен. */
   const br = board.getBoundingClientRect();
-  svg.setAttribute("width", board.offsetWidth);
-  svg.setAttribute("height", board.offsetHeight);
+  const bw = board.offsetWidth, bh = board.offsetHeight;
+  drawnAtY = window.scrollY;
+  vTop = -br.top - VMARGIN;
+  vBot = -br.top + window.innerHeight + VMARGIN;
+
   const srcEl = anchorEl(i);
   if (!srcEl) return;
   const A = ctr(srcEl, br);
+
+  const filtering = document.body.classList.contains("filtered");
+  stats.deg = 0; stats.drawn = 0; stats.culled = 0;
+  stats.folded = 0; stats.hidden = 0; stats.dup = 0; stats.hdr = 0;
 
   const seen = { uses: new Set(), usedby: new Set() };
   const folded = new Map();   // заголовок панели -> счётчики по направлениям
 
   const route = (j, color, dir) => {
-    if (filteredOut(j)) return;
+    stats.deg++;
+    if (filteredOut(j, filtering)) { stats.hidden++; return; }
     const target = anchorEl(j);
-    if (!target) return;
+    if (!target) { stats.hidden++; return; }
     if (target !== el[j]) {
       // Цель внутри свёрнутой панели: связь не теряем, а копим на заголовке.
+      // Агрегация идёт ДО всякого отсечения по видимости — счётчик .fcnt
+      // обязан быть полным независимо от того, видна панель или нет.
       let rec = folded.get(target);
       if (!rec) folded.set(target, rec = { uses: 0, usedby: 0 });
       rec[dir]++;
+      stats.folded++;
       return;
     }
-    if (seen[dir].has(j)) return;
+    if (seen[dir].has(j)) { stats.dup++; return; }
     seen[dir].add(j);
     // Взаимная ссылка (A->B и B->A) — две линии со сдвигом, иначе одно
     // направление молча пропадёт и картина снова врёт.
     const mutual = dir === "usedby" && seen.uses.has(j);
-    curve(A, ctr(target, br), color, mutual ? 4 : 0);
+    // curve возвращает false, если связь отсечена как заведомо невидимая:
+    // она не пропала, а честно посчитана в culled.
+    if (curve(A, ctr(target, br), color, mutual ? 4 : 0)) stats.drawn++;
+    else stats.culled++;
   };
 
   outOf(i).forEach(j => route(j, C_USES, "uses"));
   usedBy[i].forEach(j => route(j, C_USEDBY, "usedby"));
 
+  const foldedList = [];
   for (const [h2, rec] of folded) {
     const B = ctr(h2, br);
     // Разводим по вертикали, иначе две линии к одному заголовку сливаются.
-    if (rec.uses) curve(A, B, C_USES, -4);
-    if (rec.usedby) curve(A, B, C_USEDBY, 4);
-    badge(h2, rec);
+    if (rec.uses && curve(A, B, C_USES, -4)) stats.hdr++;
+    if (rec.usedby && curve(A, B, C_USEDBY, 4)) stats.hdr++;
+    foldedList.push([h2, rec]);
   }
+
+  /* --- ФАЗА ЗАПИСИ --- всё, что трогает DOM, собрано здесь. */
+  if (bw !== svgW) svg.setAttribute("width", svgW = bw);
+  if (bh !== svgH) svg.setAttribute("height", svgH = bh);
+  const allLn = bufLn[0] + bufLn[1];
+  if (allLn) LN_HALO.setAttribute("d", allLn);
+  if (bufLn[0]) LN_USES.setAttribute("d", bufLn[0]);
+  if (bufLn[1]) LN_USEDBY.setAttribute("d", bufLn[1]);
+  const allDt = bufDt[0] + bufDt[1];
+  if (allDt) DT_HALO.setAttribute("d", allDt);
+  if (bufDt[0]) DT_USES.setAttribute("d", bufDt[0]);
+  if (bufDt[1]) DT_USEDBY.setAttribute("d", bufDt[1]);
+  // Значки на заголовках создаются последними и всегда все: их максимум по два
+  // на панель (27 панелей), зато они и есть та информация, которую нельзя терять.
+  for (const [h2, rec] of foldedList) badge(h2, rec);
 }
 
 /** Счётчик свёрнутых связей прямо в заголовке панели. */
@@ -618,34 +740,34 @@ function badge(h2, rec) {
     s.title = n + (color === C_USES ? " ссылок отсюда" : " ссылок сюда") +
               " — разверните панель";
     h2.insertBefore(s, h2.querySelector(".n"));
+    badges.push(s);
   };
   add(rec.uses, C_USES);
   add(rec.usedby, C_USEDBY);
 }
 
+const rp = v => Math.round(v * 10) / 10;
+
+/** Возвращает true, если линия построена, и false, если отсечена как невидимая. */
 function curve(A, B0, color, dy) {
   const B = { x: B0.x, y: B0.y + dy, w: B0.w, h: B0.h };
+  // Отсечение по видимой полосе: оба конца выше или оба ниже — вся кривая
+  // гарантированно вне экрана (её y-размах равен размаху концов), рисовать
+  // нечего. Ни один видимый пиксель при этом не пропадает.
+  if ((A.y < vTop && B.y < vTop) || (A.y > vBot && B.y > vBot)) return false;
   const a = anchor(A, B.x, B.y, 3), b = anchor(B, A.x, A.y, 5);
   const dx = Math.abs(b.x - a.x), off = Math.max(26, Math.min(dx * 0.45, 130));
-  const d = "M" + a.x + "," + a.y +
-            " C" + (a.x + (b.x > a.x ? off : -off)) + "," + a.y +
-            " " + (b.x + (b.x > a.x ? -off : off)) + "," + b.y +
-            " " + b.x + "," + b.y;
-  // Белая подложка: линия читается поверх плашек и текста.
-  const halo = document.createElementNS(SVGNS, "path");
-  halo.setAttribute("d", d); halo.setAttribute("fill", "none");
-  halo.setAttribute("stroke", "#fff"); halo.setAttribute("stroke-width", "3.4");
-  halo.setAttribute("stroke-opacity", ".85"); halo.setAttribute("stroke-linecap", "round");
-  svg.appendChild(halo);
-  const p = document.createElementNS(SVGNS, "path");
-  p.setAttribute("d", d); p.setAttribute("fill", "none");
-  p.setAttribute("stroke", color); p.setAttribute("stroke-width", "1.4");
-  p.setAttribute("stroke-opacity", ".8"); p.setAttribute("stroke-linecap", "round");
-  svg.appendChild(p);
-  const c = document.createElementNS(SVGNS, "circle");
-  c.setAttribute("cx", b.x); c.setAttribute("cy", b.y); c.setAttribute("r", "2.8");
-  c.setAttribute("fill", color); c.setAttribute("stroke", "#fff"); c.setAttribute("stroke-width", "1");
-  svg.appendChild(c);
+  // Координаты округляются до десятой пикселя: getBoundingClientRect отдаёт
+  // числа вида 123.45678901234567, и без округления строка d раздувается втрое
+  // на пустом месте — браузеру её ещё разбирать. Глазу 0.1px недоступен.
+  const d = "M" + rp(a.x) + "," + rp(a.y) +
+            "C" + rp(a.x + (b.x > a.x ? off : -off)) + "," + rp(a.y) +
+            " " + rp(b.x + (b.x > a.x ? -off : off)) + "," + rp(b.y) +
+            " " + rp(b.x) + "," + rp(b.y);
+  const k = color === C_USES ? 0 : 1;
+  bufLn[k] += d;
+  bufDt[k] += "M" + rp(b.x) + "," + rp(b.y) + "l.01 0";
+  return true;
 }
 function ctr(node, br) {
   const r = node.getBoundingClientRect();
@@ -664,11 +786,19 @@ window.addEventListener("resize", () => {
   clearTimeout(rt);
   rt = setTimeout(() => {
     layoutColumns();
+    svgW = svgH = -1;                 // ширина доски поменялась — размер полотна пересчитать
     if (state.hover !== null) drawLines(state.hover);
   }, 120);
 });
 window.addEventListener("scroll", () => {
-  if (state.hover !== null) drawLines(state.hover);
+  if (state.hover === null || !state.lines) return;
+  /* Координаты линий отсчитываются от доски, а не от окна, и от прокрутки не
+     зависят — сама по себе перерисовка при скролле не нужна. Единственное, что
+     меняется, — набор отсечённых связей, и пока страница уехала меньше чем на
+     VMARGIN, он не мог измениться: отсекали с запасом. Отсюда 0 работы на
+     подавляющем большинстве событий вместо полной перерисовки на каждое. */
+  if (Math.abs(window.scrollY - drawnAtY) < VMARGIN) return;
+  drawLines(state.hover);
 }, { passive: true });
 
 /* ---------- карточка ---------- */
