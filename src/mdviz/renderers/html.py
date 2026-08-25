@@ -53,6 +53,11 @@ _TEMPLATE = r"""<!doctype html>
 }
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
+/* Полоса прокрутки резервируется сразу. Панели меряются, пока доска пуста и
+   полосы ещё нет; появившись, она сузила бы колонку на свою ширину, и все
+   замеры высот (а с ними и балансировка колонок) оказались бы от другой
+   ширины. Карта в любом случае длиннее экрана, полоса всё равно будет. */
+html{overflow-y:scroll}
 body{
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,"Helvetica Neue",Arial,sans-serif;
   background:var(--bg); color:var(--ink); font-size:13px; line-height:1.45;
@@ -107,6 +112,32 @@ header{
   background:var(--panel);border:1px solid var(--line);border-radius:var(--r);
   box-shadow:var(--shadow);overflow:hidden;position:relative;z-index:2
 }
+/* Отрисовка того, что не на экране, откладывается: страница высотой в 33000px
+   с тремя тысячами плашек иначе целиком проходит стиль, раскладку и отрисовку
+   при открытии и заново при каждой прокрутке. Высота пропущенной панели
+   берётся из contain-intrinsic-height — его проставляет hintHeights() по
+   фактическому замеру, поэтому длина страницы и полоса прокрутки честные.
+   Класс cv навешивается после замеров: до них пропуск исказил бы offsetHeight.
+   Значение 600px здесь — страховка: если браузер знает content-visibility, но
+   не понимает ключевое слово auto в contain-intrinsic-height, точное значение
+   из style будет отброшено как невалидное и подхватится это.
+
+   Свёрнутую панель пропускать нечего — от неё остался один заголовок, зато
+   исключение избавляет от устаревших подсказок высоты после «Свернуть все». */
+.cols.cv .pan:not(.collapsed){content-visibility:auto;contain-intrinsic-height:600px}
+/* Линии связей строятся по фактическим координатам плашек
+   (getBoundingClientRect). Внутри пропущенного поддерева координат нет —
+   раскладка там не считалась, и линии уехали бы в левый верхний угол.
+   Поэтому панель, где есть хоть одна подсвеченная плашка, отрисовывается
+   принудительно. Это надёжно по построению: focusOn() расставляет классы
+   is-focus/is-uses/is-usedby ровно на те плашки, к которым потом ведутся
+   линии, и делает это ДО вызова drawLines. Стиль пересчитывается перед
+   принудительной раскладкой, которую вызывает первое же getBoundingClientRect,
+   так что к моменту замера панель уже разложена. Свёрнутая панель-цель
+   попадает под то же правило: класс на скрытой плашке всё равно стоит, и
+   заголовок, к которому ведётся линия, оказывается размеченным.
+   Специфичность правила выше, чем у правила с auto, — порядок не важен. */
+.cols.cv .pan:has(.node.is-focus,.node.is-uses,.node.is-usedby){content-visibility:visible}
 .pan>h2{
   margin:0;padding:9px 12px;font-size:12.5px;font-weight:640;cursor:pointer;user-select:none;
   display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);background:#fbfcfd
@@ -274,18 +305,33 @@ kbd{background:#eef0f4;border:1px solid var(--line2);border-bottom-width:2px;bor
 const D = JSON.parse(document.getElementById("data").textContent);
 
 /* ---------- индексы ---------- */
-// nodes: [kindIdx, subIdx, name, label, comment], edges: [src, dst, isMovement]
+// nodes: [kindIdx, subIdx, name, label, comment] — хвостовые пустые поля
+// в данных опущены, обращение к ним даёт undefined и работает как "".
+// Рёбра приходят двумя плоскими списками пар: D.ref (ссылки) и D.mov
+// (движения). Плоский список вместо массива троек — это и десятки килобайт
+// файла, и 13 тысяч несозданных временных массивов при разборе JSON.
 const N = D.nodes.length;
 const TP = D.types;            // [[kind, abbr, title, color], ...]
 const SB = D.subs;             // [[name, label], ...]
+const REF_N = D.ref.length >> 1, MOV_N = D.mov.length >> 1;
+const EDGE_N = REF_N + MOV_N;
 const deps = Array.from({length:N}, () => []);
 const usedBy = Array.from({length:N}, () => []);
 const mov = Array.from({length:N}, () => []);
-for (const [a, b, m] of D.edges) {
-  (m ? mov[a] : deps[a]).push(b);
-  usedBy[b].push(a);
+for (let k = 0; k < D.ref.length; k += 2) {
+  const a = D.ref[k], b = D.ref[k + 1];
+  deps[a].push(b); usedBy[b].push(a);
 }
-const degOf = i => deps[i].length + mov[i].length + usedBy[i].length;
+for (let k = 0; k < D.mov.length; k += 2) {
+  const a = D.mov[k], b = D.mov[k + 1];
+  mov[a].push(b); usedBy[b].push(a);
+}
+// Степень считается один раз в типизированный массив: её читают и сортировка
+// хабов (N log N обращений), и разметка каждой плашки, и каждая строка
+// карточки. Обёртка degOf сохранена, чтобы не трогать вызовы в других местах.
+const DEG = new Int32Array(N);
+for (let i = 0; i < N; i++) DEG[i] = deps[i].length + mov[i].length + usedBy[i].length;
+const degOf = i => DEG[i];
 const outOf = i => deps[i].concat(mov[i]);
 
 const nm = i => D.nodes[i][2];
@@ -308,7 +354,7 @@ function subColor(i) { return PALETTE[i % PALETTE.length]; }
 
 /* ---------- шапка ---------- */
 document.getElementById("s-obj").textContent = N;
-document.getElementById("s-lnk").textContent = D.edges.length;
+document.getElementById("s-lnk").textContent = EDGE_N;
 document.getElementById("s-sub").textContent = SB.length;
 
 /* ---------- чипы ---------- */
@@ -365,33 +411,43 @@ function paintChips() {
 /* ---------- панели ---------- */
 const cols = document.getElementById("cols");
 const panels_ = [];
+const panelEls = [];           // тот же список без обёрток: panels() зовут часто
 const MIN_COL = 340, COL_GAP = 16;
 const bySub = Array.from({length: SB.length}, () => []);
 for (let i = 0; i < N; i++) bySub[subIdx(i)].push(i);
 
 const HUB = new Set();
 {
-  const sorted = Array.from({length: N}, (_, i) => i).sort((a, b) => degOf(b) - degOf(a));
+  const sorted = Array.from({length: N}, (_, i) => i).sort((a, b) => DEG[b] - DEG[a]);
   sorted.slice(0, Math.ceil(N * 0.03)).forEach(i => HUB.add(i));
 }
 
+// Мерная колонка, она же контейнер, в котором разбирается вся разметка.
+const probe = document.createElement("div");
+probe.className = "col";
+
+/* Разметка всех панелей собирается одной строкой и разбирается парсером
+   браузера за один проход. Раньше на каждую из 3276 плашек приходился свой
+   createElement + innerHTML: каждый innerHTML — отдельный запуск парсера
+   HTML со своим фрагментом, плюс по три замыкания-обработчика на плашку,
+   то есть около десяти тысяч подписок на события. Теперь обработчики висят
+   на общем контейнере и разбирают событие по всплытию.
+
+   Всё построение — в блоке: строка разметки и массив её кусков после разбора
+   не нужны, и в блоке они становятся мусором сразу, а не живут до закрытия
+   вкладки, как жили бы переменные внешней функции. */
+{
 const order = new Map(D.typeOrder.map((k, i) => [k, i]));
+const emitted = [];            // порядок плашек в разметке -> индекс узла
+const html = [];
 SB.forEach((s, si) => {
   const list = bySub[si];
   if (!list.length) return;
-  const pan = document.createElement("section");
-  pan.className = "pan";
-  pan.dataset.sub = si;
-  pan.innerHTML = '<h2><span class="bar" style="background:' + subColor(si) + '"></span>' +
-                  '<span class="fold">▼</span>' +
-                  '<span class="nm">' + esc(s[1] || s[0]) + '</span>' +
-                  '<span class="n">' + list.length + "</span></h2>";
-  pan.querySelector("h2").onclick = e => {
-    e.stopPropagation();       // сворачивание не должно снимать закреплённый выбор
-    pan.classList.toggle("collapsed");
-    syncFoldButton();
-    if (state.hover !== null) drawLines(state.hover);  // плашки уехали
-  };
+  html.push('<section class="pan" data-sub="', si, '">',
+            '<h2><span class="bar" style="background:', subColor(si), '"></span>',
+            '<span class="fold">▼</span>',
+            '<span class="nm">', esc(s[1] || s[0]), '</span>',
+            '<span class="n">', list.length, '</span></h2>');
   const groups = new Map();
   for (const i of list) {
     const k = kindIdx(i);
@@ -402,59 +458,125 @@ SB.forEach((s, si) => {
     (a, b) => (order.get(TP[a][0]) ?? 99) - (order.get(TP[b][0]) ?? 99)
   );
   for (const k of keys) {
-    const wrap = document.createElement("div");
-    wrap.className = "grp";
-    wrap.innerHTML = "<h3>" + esc(TP[k][2]) + "</h3>";
-    const box = document.createElement("div");
-    box.className = "nodes";
-    groups.get(k).sort((a, b) => lbl(a).localeCompare(lbl(b), "ru"))
-      .forEach(i => box.appendChild(mkNode(i)));
-    wrap.appendChild(box);
-    pan.appendChild(wrap);
+    html.push('<div class="grp"><h3>', esc(TP[k][2]), '</h3><div class="nodes">');
+    const tag = TP[k][1], color = TP[k][3];
+    for (const i of groups.get(k).sort((a, b) => lbl(a).localeCompare(lbl(b), "ru"))) {
+      emitted.push(i);
+      // data-sub и data-type на плашке никто не читал — ни CSS, ни код:
+      // три тысячи лишних атрибутов в дереве и в строке разметки.
+      html.push('<button class="node', HUB.has(i) ? " hub" : "", '" data-id="', i, '">',
+                '<span class="tag" style="background:', color, '">', esc(tag), '</span>',
+                '<span class="lbl">', esc(lbl(i)), '</span>',
+                '<span class="deg">', DEG[i], '</span></button>');
+    }
+    html.push("</div></div>");
   }
-  panels_.push({ el: pan, weight: 0 });
+  html.push("</section>");
+});
+
+probe.innerHTML = html.join("");     // один разбор разметки на всю карту
+// Порядок .node в дереве совпадает с порядком выпуска, так что таблицу
+// el[] заполняем без разбора data-id.
+const list = probe.querySelectorAll(".node");
+for (let k = 0; k < emitted.length; k++) el[emitted[k]] = list[k];
+probe.querySelectorAll(".pan").forEach(p => {
+  panels_.push({ el: p, weight: 0 });
+  panelEls.push(p);
+});
+}
+
+// Обработчики на контейнере вместо трёх на каждую плашку.
+cols.addEventListener("mouseover", e => {
+  if (state.pinned !== null) return;
+  const b = e.target.closest(".node");
+  const i = b ? +b.dataset.id : null;
+  if (i !== state.hover) focusOn(i);
+});
+cols.addEventListener("mouseleave", () => { if (state.pinned === null) focusOn(null); });
+cols.addEventListener("click", e => {
+  const b = e.target.closest(".node");
+  if (b) { e.stopPropagation(); pin(+b.dataset.id); return; }
+  const h2 = e.target.closest("h2");
+  const pan = h2 && h2.parentElement;
+  if (!pan || !pan.classList.contains("pan")) return;
+  e.stopPropagation();         // сворачивание не должно снимать закреплённый выбор
+  pan.classList.toggle("collapsed");
+  syncFoldButton();
+  if (state.hover !== null) drawLines(state.hover);  // плашки уехали
 });
 
 measureWeights();
 layoutColumns();
+// Пропуск отрисовки невидимых панелей включаем только после замеров: иначе
+// offsetHeight вернул бы не настоящую высоту, а подставную.
+cols.classList.add("cv");
+
+/** Сколько колонок влезает по ширине. Ширина берётся без учёта выехавшей
+ *  карточки — она накрывает карту, а не сужает её. */
+function colCount() {
+  const width = cols.clientWidth || document.body.clientWidth;
+  return Math.max(1, Math.floor((width + COL_GAP) / (MIN_COL + COL_GAP)));
+}
+
+/** Ширина одной колонки при таком числе колонок — ровно та, что даст флекс. */
+function colWidth(n) {
+  const width = cols.clientWidth || document.body.clientWidth;
+  return Math.max(MIN_COL, (width - (n - 1) * COL_GAP) / n);
+}
 
 /** Измерить реальную высоту панелей в развёрнутом виде.
  *
  *  Оценка по числу объектов не работает: плашки переносятся по строкам, а
  *  длина подписей у всех разная — ошибка доходила до 8 крат и колонки выходили
  *  с разбросом 87%. Меряем один раз, до раскладки.
+ *
+ *  Мерная колонка теперь шириной ровно в будущую колонку (было — треть
+ *  ширины окна независимо от того, сколько колонок получится: при пяти
+ *  колонках панели мерились вдвое шире реальных и переносы строк выходили
+ *  другие). И все панели измеряются за один заход: сначала DOM не трогаем,
+ *  потом читаем высоты подряд. Первое чтение вызывает пересчёт раскладки,
+ *  остальные берут готовое — один пересчёт вместо двадцати семи, каждый из
+ *  которых раньше шёл после своей вставки и удаления из дерева.
  */
 function measureWeights() {
-  const probe = document.createElement("div");
-  probe.className = "col";
   probe.style.cssText = "position:absolute;visibility:hidden;width:" +
-                        Math.max(MIN_COL, Math.floor(cols.clientWidth / 3)) + "px";
+                        colWidth(colCount()) + "px";
   cols.appendChild(probe);
-  for (const item of panels_) {
-    probe.appendChild(item.el);
-    item.weight = item.el.offsetHeight;
-    probe.removeChild(item.el);
+  for (const item of panels_) item.weight = item.el.offsetHeight;
+  hintHeights();
+}
+
+/** Подсказать браузеру высоту панели, чьё содержимое он пропустит.
+ *  Без неё пропущенная панель считается нулевой высоты, страница схлопывается
+ *  и прыгает полоса прокрутки. Значение — фактический замер, поэтому в момент
+ *  отрисовки панели ничего не сдвигается. Ключевое слово auto означает
+ *  «а если панель уже рисовалась — взять её настоящую высоту». */
+function hintHeights(remeasure) {
+  if (remeasure) {
+    // Ширина колонок изменилась — прежние подсказки врут. Замер требует
+    // настоящей раскладки, поэтому пропуск отрисовки на время замера снимаем.
+    // Дорого, но случается только при смене числа колонок.
+    cols.classList.remove("cv");
+    const h = panels_.map(item => item.el.offsetHeight);
+    panels_.forEach((item, k) => {
+      item.el.style.containIntrinsicHeight = "auto " + h[k] + "px";
+    });
+    cols.classList.add("cv");
+    return;
   }
-  cols.removeChild(probe);
+  for (const item of panels_) {
+    item.el.style.containIntrinsicHeight = "auto " + item.weight + "px";
+  }
 }
 
 /** Разложить панели по колонкам. Приписка постоянная: пока не изменилась
  *  ширина окна, панель остаётся в своей колонке при любом сворачивании. */
 function layoutColumns() {
-  const width = cols.clientWidth || document.body.clientWidth;
-  const n = Math.max(1, Math.floor((width + COL_GAP) / (MIN_COL + COL_GAP)));
+  const n = colCount();
   if (n === layoutColumns.n) return;
   layoutColumns.n = n;
 
-  cols.textContent = "";
-  const boxes = [];
   const load = new Array(n).fill(0);
-  for (let k = 0; k < n; k++) {
-    const c = document.createElement("div");
-    c.className = "col";
-    cols.appendChild(c);
-    boxes.push(c);
-  }
   // Жадно от самой высокой панели к самой низкой (LPT): в исходном порядке
   // панель-гигант приходит поздно и перекашивает колонку на 40-90%.
   const order = panels_.map((_, i) => i).sort((a, b) => panels_[b].weight - panels_[a].weight);
@@ -465,31 +587,24 @@ function layoutColumns() {
     pick[k].push(idx);
     load[k] += panels_[idx].weight;
   }
-  // Внутри колонки — снова исходный (алфавитный) порядок: искать подсистему
-  // глазами удобнее по алфавиту, чем по размеру.
+  // Колонки набираются в отсоединённом фрагменте и вставляются одним куском:
+  // раньше каждая из 27 панелей переносилась внутри живого дерева, и на
+  // каждый перенос браузер помечал раскладку устаревшей.
+  cols.textContent = "";
+  const frag = document.createDocumentFragment();
   for (let k = 0; k < n; k++) {
-    pick[k].sort((a, b) => a - b).forEach(idx => boxes[k].appendChild(panels_[idx].el));
+    const box = document.createElement("div");
+    box.className = "col";
+    // Внутри колонки — снова исходный (алфавитный) порядок: искать подсистему
+    // глазами удобнее по алфавиту, чем по размеру.
+    pick[k].sort((a, b) => a - b).forEach(idx => box.appendChild(panels_[idx].el));
+    frag.appendChild(box);
   }
+  cols.appendChild(frag);
+  if (cols.classList.contains("cv")) hintHeights(true);
 }
 
-function panels() { return panels_.map(p => p.el); }
-
-function mkNode(i) {
-  const b = document.createElement("button");
-  b.className = "node" + (HUB.has(i) ? " hub" : "");
-  b.dataset.id = i;
-  b.dataset.sub = subIdx(i);
-  b.dataset.type = kindIdx(i);
-  b.innerHTML = '<span class="tag" style="background:' + TP[kindIdx(i)][3] + '">' +
-                esc(TP[kindIdx(i)][1]) + "</span>" +
-                '<span class="lbl">' + esc(lbl(i)) + "</span>" +
-                '<span class="deg">' + degOf(i) + "</span>";
-  b.onmouseenter = () => { if (state.pinned === null) focusOn(i); };
-  b.onmouseleave = () => { if (state.pinned === null) focusOn(null); };
-  b.onclick = e => { e.stopPropagation(); pin(i); };
-  el[i] = b;
-  return b;
-}
+function panels() { return panelEls; }
 
 /* ---------- подсветка ---------- */
 const svg = document.getElementById("links");
@@ -752,8 +867,8 @@ function openHelp() {
 helpBtn.onclick = e => { e.stopPropagation(); openHelp(); };
 
 function helpBody() {
-  const movEdges = D.edges.filter(e => e[2]).length;
-  const refEdges = D.edges.length - movEdges;
+  const movEdges = MOV_N;      // рёбра приходят уже разделёнными по виду
+  const refEdges = REF_N;
   const legend = TP.map((t, i) => typeCount[i]
     ? '<span><b style="background:' + t[3] + '">' + esc(t[1]) + "</b>" +
       esc(t[2]) + " " + typeCount[i] + "</span>"
@@ -833,7 +948,7 @@ function helpBody() {
       "<dl>" +
       dt("Конфигурация", esc(D.cfg || "—")) +
       dt("Объектов", N + " в " + SB.length + " подсистемах") +
-      dt("Связей", D.edges.length + ": ссылок " + refEdges + ", движений " + movEdges) +
+      dt("Связей", EDGE_N + ": ссылок " + refEdges + ", движений " + movEdges) +
       dt("Выгрузка", "<code>" + esc(D.root) + "</code>") +
       dt("Собрано", esc(D.at)) +
       "</dl>",
@@ -950,19 +1065,35 @@ def render(graph: Graph, *, title: str = "", **_options) -> str:
     subs_out = [[s, sub_labels.get(s, s) or s or "Вне подсистем"] for s in subs]
 
     node_idx = {n.id: i for i, n in enumerate(graph.nodes)}
-    nodes = [
-        [kind_idx[n.kind], sub_idx[n.sub], n.name, n.title, n.comment]
-        for n in graph.nodes
-    ]
-    edges = [
-        [node_idx[e.src], node_idx[e.dst], 1 if e.kind == "movement" else 0]
-        for e in graph.edges
-        if e.src in node_idx and e.dst in node_idx
-    ]
+    nodes = []
+    for n in graph.nodes:
+        # Синоним, дословно повторяющий имя, — чистый дубль в файле: на карте
+        # подпись всё равно берётся через фолбэк `label || name`.
+        title = "" if n.title == n.name else n.title
+        row = [kind_idx[n.kind], sub_idx[n.sub], n.name, title, n.comment]
+        # Хвостовые пустые поля не пишем вовсе: обращение к отсутствующему
+        # элементу массива в JS даёт undefined, а он так же ложен, как "".
+        # Комментарий есть у сотни объектов из трёх тысяч — экономия заметная.
+        while len(row) > 3 and not row[-1]:
+            row.pop()
+        nodes.append(row)
+    # Рёбра — двумя плоскими списками пар вместо массива троек [src,dst,флаг].
+    # Скобки, запятые и флаг стоили на ребро больше, чем сами номера узлов, а
+    # JSON.parse на каждой тройке заводил отдельный массив: 13 тысяч объектов
+    # в куче только ради того, чтобы один раз пробежать их при построении
+    # индексов. Разделение по виду связи заодно убирает сам флаг.
+    ref: list[int] = []
+    mov: list[int] = []
+    for e in graph.edges:
+        if e.src in node_idx and e.dst in node_idx:
+            (mov if e.kind == "movement" else ref).extend(
+                (node_idx[e.src], node_idx[e.dst])
+            )
 
     payload = {
         "nodes": nodes,
-        "edges": edges,
+        "ref": ref,
+        "mov": mov,
         "types": types,
         "subs": subs_out,
         "typeOrder": list(TYPE_ORDER),

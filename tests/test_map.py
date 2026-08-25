@@ -65,12 +65,13 @@ def test_html_payload_has_types_and_subs(map_graph):
         re.search(r'id="data">(.*?)</script>', text, re.S).group(1).replace(r"<\/", "</")
     )
     assert len(data["nodes"]) == len(map_graph.nodes)
-    assert len(data["edges"]) == len(map_graph.edges)
+    # Рёбра едут двумя плоскими списками пар: ref (ссылки) и mov (движения).
+    assert len(data["ref"]) + len(data["mov"]) == 2 * len(map_graph.edges)
     assert any(t[0] == "Catalog" for t in data["types"])
     assert any(s[0] == "Продажи" for s in data["subs"])
     # Индексы узлов и рёбер должны попадать в диапазон.
     n = len(data["nodes"])
-    assert all(0 <= a < n and 0 <= b < n for a, b, _ in data["edges"])
+    assert all(0 <= a < n for a in data["ref"] + data["mov"])
 
 
 def test_movement_edges_flagged_separately(map_graph):
@@ -78,8 +79,11 @@ def test_movement_edges_flagged_separately(map_graph):
     data = json.loads(
         re.search(r'id="data">(.*?)</script>', text, re.S).group(1).replace(r"<\/", "</")
     )
-    assert any(m == 1 for _, _, m in data["edges"]), "движения не помечены"
-    assert any(m == 0 for _, _, m in data["edges"]), "ссылки не помечены"
+    assert data["mov"], "движения не выделены в свой список"
+    assert data["ref"], "ссылки не выделены в свой список"
+    # Списки не пересекаются: одно ребро не может быть и тем и другим.
+    pairs = lambda seq: {(seq[k], seq[k + 1]) for k in range(0, len(seq), 2)}
+    assert not pairs(data["mov"]) & pairs(data["ref"])
 
 
 def test_html_has_collapse_controls(map_graph):
@@ -87,7 +91,10 @@ def test_html_has_collapse_controls(map_graph):
     text = render(map_graph, "html")
     assert 'id="t-fold"' in text
     assert ".pan.collapsed .grp{display:none}" in text
-    assert 'pan.querySelector("h2").onclick' in text
+    # Клик по заголовку ловится делегированием на общем контейнере: своих
+    # обработчиков у 27 панелей и 3276 плашек больше нет.
+    assert 'const h2 = e.target.closest("h2")' in text
+    assert 'pan.classList.toggle("collapsed")' in text
     # Найденное в свёрнутой панели должно раскрываться, иначе поиск немой.
     assert 'if (filtering && has) p.classList.remove("collapsed")' in text
     # Переход по строке карточки — через reveal, он тоже раскрывает панель.
